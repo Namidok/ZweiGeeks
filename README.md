@@ -373,11 +373,25 @@ never added together:
 
 | Metric | Meaning |
 |---|---|
-| Recall | planted bugs a source's findings matched / planted bugs. A finding matches a bug in the same file whose flagged line is the buggy line, or within 3 lines of it. |
-| False alarms per file | findings on the clean control cases / their files (every finding there is a false alarm) |
+| Recall | planted bugs a source's findings matched / planted bugs |
+| False alarms per file | medium-, high- and critical-severity findings on the clean control cases / their files. A finding with no or an unknown severity counts here too. |
+| Low-severity findings per file | low and info findings on the clean controls / their files, reported separately: they're mostly bandit's defaults (`assert` in tests, any `subprocess` use), not ZweiGeeks' judgement |
 | Fix rate | bugs whose fix check passes after the run / planted bugs, credited to the source of the finding the applied edit fixed ("other": fixed by one of JAX's own improvements or as a side effect of another edit) |
 | Regression rate | behaviour tests that passed before the run and fail after it / behaviour tests |
 | Cost per fixed bug | fix attempts per fixed bug (by source); model calls and seconds of the fix run per fixed bug |
+
+**One finding, one bug.** A finding matches a bug in the same file when its
+flagged line has the bug's exact text or is within 3 lines of it, but it is
+credited to at most one bug: the one whose line text it matches exactly,
+otherwise the nearest one, with ties going to the bug listed first in
+`truth.json`. The same rule decides which bug an applied edit counts for in
+the fix rate.
+
+**Comparing results.** The severity split and the one-finding-one-bug rule
+changed how these metrics are computed. Results written before them (an
+earlier `bench/results/` file) count every clean-control finding as a false
+alarm and can credit one finding to two nearby bugs, so don't compare them
+with results written after.
 
 Cases live in `bench/cases/<id>/`: tier A has issues static tools can see,
 tier B logic bugs no tool flags, tier C clean controls with no bugs.
