@@ -180,13 +180,40 @@ def matches(finding: dict, bug: dict, line: Optional[int]) -> bool:
     return bool(found and line and abs(found - line) <= LINE_TOLERANCE)
 
 
+def assign(finding: dict, bugs: list[dict], lines: dict) -> Optional[str]:
+    """The one bug a finding is credited to, or None.
+
+    Among the bugs it matches(): one whose line_text equals the finding's
+    flagged line exactly wins, even over a nearer bug; otherwise the nearest
+    by line distance. Ties go to the bug listed first in truth.json, so a
+    finding between two adjacent bugs counts once, the same way every time.
+    """
+    candidates = [(order, bug) for order, bug in enumerate(bugs) if matches(finding, bug, lines.get(bug["id"]))]
+    if not candidates:
+        return None
+    text = (finding.get("line_text") or "").strip()
+    exact = [bug for _, bug in candidates if text and bug["line_text"] == text]
+    if exact:
+        return exact[0]["id"]
+    found = finding.get("line")
+
+    def distance(item: tuple[int, dict]) -> tuple[int, int]:
+        order, bug = item
+        return abs(found - lines[bug["id"]]), order
+
+    # Without an exact text match, matches() only accepts a line within
+    # LINE_TOLERANCE, so `found` and the bug's line are both set here.
+    return min(candidates, key=distance)[1]["id"]
+
+
 def score_detection(findings: list[dict], bugs: list[dict], lines: dict) -> dict:
-    """{bug id: {"static": bool, "llm": bool}}: which sources found each bug."""
+    """{bug id: {"static": bool, "llm": bool}}: which sources found each bug.
+    Each finding is credited to at most one bug (see assign)."""
     matched = {bug["id"]: {s: False for s in SOURCES} for bug in bugs}
     for finding in findings:
-        for bug in bugs:
-            if matches(finding, bug, lines.get(bug["id"])):
-                matched[bug["id"]][source_of(finding["source_tool"])] = True
+        bug_id = assign(finding, bugs, lines)
+        if bug_id:
+            matched[bug_id][source_of(finding["source_tool"])] = True
     return matched
 
 
@@ -196,9 +223,9 @@ def score_detection(findings: list[dict], bugs: list[dict], lines: dict) -> dict
 def attribute_fixes(attempts: list[dict], findings_by_fp: dict, bugs: list[dict], lines: dict) -> dict:
     """{bug id: sorted sources} of the applied edits aimed at each bug.
 
-    An attempt is aimed at a bug when the finding it fixed (looked up by
-    fingerprint in the run's audits, which carry the original line) matches
-    the bug. JAX's improvements count as "other".
+    An attempt is aimed at the one bug its finding is assigned to (the
+    finding is looked up by fingerprint in the run's audits, which carry the
+    original line). JAX's improvements count as "other".
     """
     aimed: dict[str, set] = {bug["id"]: set() for bug in bugs}
     for attempt in attempts:
@@ -211,9 +238,9 @@ def attribute_fixes(attempts: list[dict], findings_by_fp: dict, bugs: list[dict]
             if finding is None:
                 continue
             source = source_of(finding["source_tool"])
-        for bug in bugs:
-            if matches(finding, bug, lines.get(bug["id"])):
-                aimed[bug["id"]].add(source)
+        bug_id = assign(finding, bugs, lines)
+        if bug_id:
+            aimed[bug_id].add(source)
     return {bug_id: sorted(sources) for bug_id, sources in aimed.items()}
 
 

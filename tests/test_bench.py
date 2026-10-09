@@ -102,6 +102,65 @@ def test_detection_is_scored_per_source():
     }
 
 
+# Two bugs three lines apart in one file: within LINE_TOLERANCE of each other.
+_NEAR = [_bug(id="first", line_text="a = 1"), _bug(id="second", line_text="b = 2")]
+_NEAR_LINES = {"first": 10, "second": 13}
+
+
+@pytest.mark.parametrize("line, expected", [(10, "first"), (11, "first"), (12, "second"), (13, "second"),
+                                            (16, "second"), (17, None), (7, "first"), (6, None)])
+def test_a_finding_between_two_bugs_goes_to_the_nearer_one(line, expected):
+    finding = {"source_tool": "bandit", "file": "app.py", "line": line, "line_text": None}
+    assert core.assign(finding, _NEAR, _NEAR_LINES) == expected
+    matched = core.score_detection([finding], _NEAR, _NEAR_LINES)
+    assert [b for b, by in matched.items() if by["static"]] == ([expected] if expected else [])
+
+
+def test_an_exact_line_text_match_beats_a_nearer_bug():
+    # Line 13 is the second bug's line, but the text says it's the first bug,
+    # moved by an earlier edit.
+    finding = {"source_tool": "ruff", "file": "app.py", "line": 13, "line_text": "a = 1"}
+    assert core.assign(finding, _NEAR, _NEAR_LINES) == "first"
+
+
+def test_a_tie_goes_to_the_bug_listed_first():
+    bugs = [_bug(id="p", line_text="p = 1"), _bug(id="q", line_text="q = 2")]
+    lines = {"p": 10, "q": 12}
+    finding = {"source_tool": "bandit", "file": "app.py", "line": 11, "line_text": None}
+    assert core.assign(finding, bugs, lines) == "p"
+    assert core.assign(finding, list(reversed(bugs)), lines) == "q"
+
+
+def test_one_applied_edit_is_credited_to_one_bug():
+    by_fp = {"fp": {"source_tool": "bandit", "file": "app.py", "line": 12, "line_text": None}}
+    attempts = [
+        {"fingerprint": "fp", "source_tool": "bandit", "applied": True},
+        {"fingerprint": None, "source_tool": "jax-review", "file": "app.py", "line": 11, "applied": True},
+    ]
+    assert core.attribute_fixes(attempts, by_fp, _NEAR, _NEAR_LINES) == {"first": ["other"], "second": ["static"]}
+
+
+def test_on_case_a1_no_finding_marks_two_bugs():
+    case = next(c for c in CASES if c.id == "a1_inventory_service")
+    lines = {bug["id"]: core.bug_line(case.repo, bug) for bug in case.bugs}
+    for rel in sorted({bug["file"] for bug in case.bugs}):
+        text = (case.repo / rel).read_text().splitlines()
+        for number in range(1, len(text) + 4):
+            line_text = text[number - 1].strip() if number <= len(text) else None
+            for finding in ({"source_tool": "bandit", "file": rel, "line": number, "line_text": line_text},
+                            {"source_tool": "llm-review", "file": rel, "line": number, "line_text": None}):
+                matched = core.score_detection([finding], case.bugs, lines)
+                hits = [b for b, by in matched.items() if any(by.values())]
+                assert len(hits) <= 1, (rel, number, hits)
+    # The pairs LINE_TOLERANCE used to merge: requirements.txt 1/2, helpers.py 4/6 and 10/11.
+    pip = {"source_tool": "pip-audit", "file": "requirements.txt", "line": 1, "line_text": "PyYAML==5.3"}
+    assert core.assign(pip, case.bugs, lines) == "a1-pin-pyyaml"
+    unused = {"source_tool": "ruff", "file": "helpers.py", "line": 6, "line_text": "import sys"}
+    assert core.assign(unused, case.bugs, lines) == "a1-unused-sys"
+    fstring = {"source_tool": "ruff", "file": "helpers.py", "line": 10, "line_text": 'label = f"item"'}
+    assert core.assign(fstring, case.bugs, lines) == "a1-fstring-no-placeholder"
+
+
 def test_fixes_are_attributed_to_the_source_of_the_finding_they_fixed():
     bugs = [_bug(id="b1"), _bug(id="b2", line_text="x = 2"), _bug(id="b3", line_text="y = 3")]
     lines = {"b1": 10, "b2": 30, "b3": 50}
