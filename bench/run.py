@@ -100,7 +100,8 @@ def _one_line(run: dict) -> str:
         return f"error: {run['error'].splitlines()[0][:120]}"
     c = core.run_counts(run)
     if run["tier"] == "C":
-        found = f"findings static {c['findings']['static']}, llm {c['findings']['llm']} in {c['files']} files"
+        found = (f"false alarms static {c['findings']['static']}, llm {c['findings']['llm']} "
+                 f"(low: {c['low_findings']['static']}, {c['low_findings']['llm']}) in {c['files']} files")
     else:
         found = (f"found static {c['detected']['static']}/{c['bugs']}, llm {c['detected']['llm']}/{c['bugs']}; "
                  f"fixed {c['fixed_any']}/{c['bugs']}")

@@ -136,7 +136,7 @@ def _run(case, tier, repeat, *, bugs, matched, fixed, attributed, findings=(), f
          before=2, broken=0, attempts=(), calls=0, seconds=0.0) -> dict:
     return {
         "case": case, "tier": tier, "repeat": repeat, "seed": 42 + repeat, "bugs": bugs, "files": files,
-        "detection": {"matched": matched, "findings": [{"source": s} for s in findings]},
+        "detection": {"matched": matched, "findings": [f if isinstance(f, dict) else {"source": f} for f in findings]},
         "fixing": {
             "fixed": fixed, "attributed": attributed, "attempts": [{"source": s} for s in attempts],
             "behaviour_before": {f"t::{i}": "passed" for i in range(before)},
@@ -200,8 +200,49 @@ def test_tier_metrics_pool_cases_and_spread_over_repeats():
 
     table = core.markdown({"started": "x", "repeats": 2, "seeds": "42..43", "passes": 3, "models": {}}, runs, agg)
     assert "| Recall | 0.00 (0.00–0.00) | 0.38 (0.25–0.50) | |" in table
-    assert "| False alarms per file | 0.15 (0.00–0.30) | 0.15 (0.10–0.20) | |" in table
+    assert "| False alarms per file (medium and above) | 0.15 (0.00–0.30) | 0.15 (0.10–0.20) | |" in table
     assert "worker crashed" in table
+
+
+def test_clean_control_findings_are_split_by_severity():
+    findings = [
+        {"source": "static", "severity": "low"}, {"source": "static", "severity": "info"},
+        {"source": "static", "severity": "medium"}, {"source": "static"},            # missing: counts as medium+
+        {"source": "llm", "severity": "HIGH"}, {"source": "llm", "severity": "critical"},
+        {"source": "llm", "severity": "bogus"},                                    # unknown: counts as medium+
+        {"source": "llm", "severity": "low"},
+    ]
+    c = core.run_counts(_run("c1", "C", 0, bugs=[], matched={}, fixed={}, attributed={}, findings=findings))
+    assert c["findings"] == {"static": 2, "llm": 3}
+    assert c["low_findings"] == {"static": 2, "llm": 1}
+
+
+def test_low_findings_never_enter_the_false_alarm_headline():
+    noise = [{"source": "static", "severity": "low", "rule": "B101"}] * 6 + [{"source": "static", "severity": "info"}]
+    runs = [_run("c1", "C", 0, bugs=[], matched={}, fixed={}, attributed={}, findings=noise, files=7)]
+    c = core.aggregate(runs)["C"]
+    assert c["false_alarms_per_file"]["static"] == {"mean": 0.0, "min": 0.0, "max": 0.0, "n": 1}
+    assert c["low_findings_per_file"]["static"] == {"mean": 1.0, "min": 1.0, "max": 1.0, "n": 1}
+    table = core.markdown({"started": "x", "repeats": 1, "seeds": "42", "passes": 1, "models": {}}, runs, core.aggregate(runs))
+    assert "| False alarms per file (medium and above) | 0.00 | 0.00 | |" in table
+    assert "| Low-severity findings per file | 1.00 | 0.00 | |" in table
+
+
+def test_results_written_before_the_severity_split_still_aggregate():
+    # The shape bench/results/*.json had before: no low counts anywhere, and
+    # findings that may or may not carry a severity.
+    old = {
+        "case": "c2_config_loader", "tier": "C", "repeat": 0, "seed": 42, "bugs": [], "files": 5,
+        "detection": {"matched": {}, "findings": [
+            {"source": "static", "source_tool": "bandit", "severity": "low"}, {"source": "llm", "source_tool": "llm-review"},
+        ]},
+        "fixing": {"fixed": {}, "attributed": {}, "attempts": [], "behaviour_before": {"t::a": "passed"},
+                   "behaviour_after": {"t::a": "passed"}, "regressions": [], "summary": {}, "applied_files": []},
+    }
+    agg = core.aggregate([old])
+    assert agg["C"]["false_alarms_per_file"]["llm"]["mean"] == 0.2
+    assert agg["C"]["low_findings_per_file"]["static"]["mean"] == 0.2
+    core.markdown({"started": "x", "repeats": 1, "seeds": "42", "passes": 1, "models": {}}, [old], agg)
 
 
 def test_spread_ignores_missing_values():
