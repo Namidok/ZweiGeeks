@@ -25,7 +25,7 @@ def normalise_title(title: str) -> str:
 
 
 def _sha(text: str) -> str:
-    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
+    return hashlib.sha1(text.encode("utf-8", errors="ignore"), usedforsecurity=False).hexdigest()
 
 
 def flagged_line(repo_path: str, finding: Finding) -> Optional[str]:

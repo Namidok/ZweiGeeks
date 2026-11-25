@@ -30,7 +30,8 @@ class OllamaTimeout(Exception):
     """Raised when a call to Ollama doesn't return within the configured timeout."""
 
 
-_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", ""}
+# Hosts that mean "this machine" in OLLAMA_HOST; nothing binds to them here.
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", ""}  # nosec B104
 _DEFAULT_PORT = 11434
 # Seconds to wait after killing Ollama for the Ollama app/launchd to bring it back.
 _RESTART_WAIT_SECONDS = 3

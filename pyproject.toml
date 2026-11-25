@@ -1,3 +1,44 @@
+[project]
+name = "zweigeeks"
+version = "0.1.0"
+description = "Two local agents: KAI audits a git repository, JAX fixes what it finds, all against a local Ollama server."
+readme = "README.md"
+requires-python = ">=3.11"
+# uv.lock holds the exact versions; these are the floors. The audit tools
+# (bandit, pip-audit, ruff) are pinned exactly: their output is KAI's
+# findings, so a new version changes what an audit reports and the
+# benchmark numbers. bandit, pip-audit, ruff and pytest are runtime tools,
+# not just dev tools: the Auditor runs them on the repo it audits.
+dependencies = [
+    "fastapi>=0.165.0",
+    "uvicorn[standard]>=0.54.0",
+    "websockets>=17.4",
+    "pydantic>=2.13.5",
+    "langgraph>=1.2.24",
+    "ollama>=0.3.3",
+    "GitPython>=3.2.1",
+    "bandit==1.9.4",
+    "pip-audit==2.7.3",
+    "ruff==0.6.9",
+    "pytest>=9.2.0",
+    "python-dotenv>=1.2.4",
+    "reportlab>=4.2.5",
+    # PHP syntax check for Fixer rewrites when no `php` binary is installed.
+    "tree-sitter>=0.26.0",
+    "tree-sitter-php>=0.24.1",
+    # Version comparison for dependency pin bumps (agents/deterministic.py).
+    "packaging>=25.0",
+]
+
+[dependency-groups]
+dev = ["pytest-cov>=7.1.0"]
+
+[tool.uv]
+# An application, not a library: install its dependencies, don't build it.
+package = false
+# Floors for vulnerable sub-dependencies (pip-audit) that their parents allow but don't require.
+constraint-dependencies = ["langsmith>=0.8.18", "langgraph-sdk>=0.4.4"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

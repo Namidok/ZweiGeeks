@@ -69,6 +69,7 @@ def run_case(case: core.Case, repeat: int, passes: int, work: Path) -> dict:
     lines = {bug["id"]: core.bug_line(case.repo, bug) for bug in case.bugs}
     record = {
         "case": case.id, "tier": case.tier, "repeat": repeat, "seed": config.OLLAMA_SEED, "passes": passes,
+        "scoring": core.SCORING_VERSION,
         "models": {"auditor": config.AUDITOR_MODEL, "fixer": config.FIXER_MODEL, "verifier": config.VERIFIER_MODEL},
         "bugs": [bug["id"] for bug in case.bugs], "files": core.count_files(case.repo),
     }
@@ -99,12 +100,18 @@ def run_case(case: core.Case, repeat: int, passes: int, work: Path) -> dict:
     audited: list[dict] = []
     real_run_audit = auditor.run_audit
 
+    audits = 0
+
     def capturing_run_audit(*args, **kwargs):
-        # Observes every audit of the loop (the first one has the original
-        # line numbers), so applied edits can be traced back to the
-        # finding - and the bug - they were aimed at. Behaviour unchanged.
+        # Observes every audit of the loop, so applied edits can be traced
+        # back to the finding - and the bug - they were aimed at. The first
+        # audit sees the unmodified repo; later ones see it after edits, so
+        # their lines are mapped back to the original. Behaviour unchanged.
+        nonlocal audits
         report = real_run_audit(*args, **kwargs)
-        audited.extend(finding_dict(f) for f in report.findings)
+        found = [finding_dict(f) for f in report.findings]
+        audited.extend(found if audits == 0 else (core.anchor(f, case.repo) for f in found))
+        audits += 1
         return report
 
     auditor.run_audit = capturing_run_audit

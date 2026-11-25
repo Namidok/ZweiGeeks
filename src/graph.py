@@ -71,7 +71,7 @@ def _file_hash(repo_path: str, rel: Optional[str]) -> Optional[str]:
     if not rel:
         return None
     try:
-        return hashlib.sha1((Path(repo_path) / rel).read_bytes()).hexdigest()
+        return hashlib.sha1((Path(repo_path) / rel).read_bytes(), usedforsecurity=False).hexdigest()
     except OSError:
         return None
 

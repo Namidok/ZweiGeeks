@@ -172,19 +172,3 @@ class Review(BaseModel):
     bugs: list[ReviewItem] = Field(default_factory=list)
     changes: list[ReviewItem] = Field(default_factory=list)
     improvements: list[ReviewItem] = Field(default_factory=list)
-
-
-class GraphState(BaseModel):
-    """The state LangGraph threads through the Auditor <-> Fixer loop."""
-
-    repo_path: str
-    branch_name: str
-    iteration: int = 0
-    max_iterations: int = 5
-    report: AuditReport = Field(default_factory=AuditReport)
-    fix_attempts: list[FixAttempt] = Field(default_factory=list)
-    done: bool = False
-    stop_reason: Optional[str] = None
-
-    class Config:
-        arbitrary_types_allowed = True

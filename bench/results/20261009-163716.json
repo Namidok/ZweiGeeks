@@ -1,0 +1,1321 @@
+{
+  "meta": {
+    "started": "20261009-163716",
+    "repeats": 1,
+    "passes": 5,
+    "seeds": "42",
+    "models": {
+      "auditor": "qwen2.5-coder:7b",
+      "fixer": "qwen2.5-coder:7b",
+      "verifier": "qwen2.5-coder:7b"
+    },
+    "cases": [
+      "a1_inventory_service"
+    ],
+    "python": "3.14.7"
+  },
+  "aggregate": {
+    "A": {
+      "cases": [
+        "a1_inventory_service"
+      ],
+      "repeats": 1,
+      "recall": {
+        "static": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0,
+          "n": 1
+        },
+        "llm": {
+          "mean": 0.18181818181818182,
+          "min": 0.18181818181818182,
+          "max": 0.18181818181818182,
+          "n": 1
+        }
+      },
+      "false_alarms_per_file": {
+        "static": {
+          "mean": 10.666666666666666,
+          "min": 10.666666666666666,
+          "max": 10.666666666666666,
+          "n": 1
+        },
+        "llm": {
+          "mean": 0.6666666666666666,
+          "min": 0.6666666666666666,
+          "max": 0.6666666666666666,
+          "n": 1
+        }
+      },
+      "fix_rate": {
+        "static": {
+          "mean": 0.7272727272727273,
+          "min": 0.7272727272727273,
+          "max": 0.7272727272727273,
+          "n": 1
+        },
+        "llm": {
+          "mean": 0.09090909090909091,
+          "min": 0.09090909090909091,
+          "max": 0.09090909090909091,
+          "n": 1
+        },
+        "other": {
+          "mean": 0.2727272727272727,
+          "min": 0.2727272727272727,
+          "max": 0.2727272727272727,
+          "n": 1
+        }
+      },
+      "attempts_per_fixed_bug": {
+        "static": {
+          "mean": 4.25,
+          "min": 4.25,
+          "max": 4.25,
+          "n": 1
+        },
+        "llm": {
+          "mean": 4.0,
+          "min": 4.0,
+          "max": 4.0,
+          "n": 1
+        },
+        "other": {
+          "mean": 1.0,
+          "min": 1.0,
+          "max": 1.0,
+          "n": 1
+        }
+      },
+      "regression_rate": {
+        "mean": 0.16666666666666666,
+        "min": 0.16666666666666666,
+        "max": 0.16666666666666666,
+        "n": 1
+      },
+      "model_calls_per_fixed_bug": {
+        "mean": 2.5454545454545454,
+        "min": 2.5454545454545454,
+        "max": 2.5454545454545454,
+        "n": 1
+      },
+      "model_seconds_per_fixed_bug": {
+        "mean": 31.454545454545453,
+        "min": 31.454545454545453,
+        "max": 31.454545454545453,
+        "n": 1
+      },
+      "model_calls": {
+        "mean": 28.0,
+        "min": 28,
+        "max": 28,
+        "n": 1
+      },
+      "bugs": {
+        "mean": 11.0,
+        "min": 11,
+        "max": 11,
+        "n": 1
+      },
+      "files": {
+        "mean": 3.0,
+        "min": 3,
+        "max": 3,
+        "n": 1
+      }
+    }
+  },
+  "runs": [
+    {
+      "case": "a1_inventory_service",
+      "tier": "A",
+      "repeat": 0,
+      "seed": 42,
+      "passes": 5,
+      "models": {
+        "auditor": "qwen2.5-coder:7b",
+        "fixer": "qwen2.5-coder:7b",
+        "verifier": "qwen2.5-coder:7b"
+      },
+      "bugs": [
+        "a1-sql-injection",
+        "a1-shell-true",
+        "a1-yaml-load",
+        "a1-verify-false",
+        "a1-hardcoded-password",
+        "a1-pin-pyyaml",
+        "a1-pin-requests",
+        "a1-unused-os",
+        "a1-unused-sys",
+        "a1-eq-none",
+        "a1-fstring-no-placeholder"
+      ],
+      "files": 3,
+      "detection": {
+        "findings": [
+          {
+            "id": "SEC-001",
+            "source_tool": "bandit",
+            "source": "static",
+            "file": "app.py",
+            "line": 8,
+            "line_text": "import subprocess",
+            "rule": "B404",
+            "title": "blacklist",
+            "severity": "low",
+            "fingerprint": "0bd8547ce3b47167"
+          },
+          {
+            "id": "SEC-002",
+            "source_tool": "bandit",
+            "source": "static",
+            "file": "app.py",
+            "line": 13,
+            "line_text": "DB_PASSWORD = \"hunter2-prod-password\"",
+            "rule": "B105",
+            "title": "hardcoded_password_string",
+            "severity": "medium",
+            "fingerprint": "cf7470865e599b24"
+          },
+          {
+            "id": "SEC-003",
+            "source_tool": "bandit",
+            "source": "static",
+            "file": "app.py",
+            "line": 18,
+            "line_text": "return yaml.load(f)",
+            "rule": "B506",
+            "title": "yaml_load",
+            "severity": "medium",
+            "fingerprint": "0eee943e30082e5e"
+          },
+          {
+            "id": "SEC-004",
+            "source_tool": "bandit",
+            "source": "static",
+            "file": "app.py",
+            "line": 22,
+            "line_text": "return subprocess.call(\"tar czf logs.tgz \" + directory, shell=True)",
+            "rule": "B602",
+            "title": "subprocess_popen_with_shell_equals_true",
+            "severity": "high",
+            "fingerprint": "ddb4c9d8b294b038"
+          },
+          {
+            "id": "SEC-005",
+            "source_tool": "bandit",
+            "source": "static",
+            "file": "app.py",
+            "line": 26,
+            "line_text": "response = requests.get(url, verify=False, timeout=10)",
+            "rule": "B501",
+            "title": "request_with_no_cert_validation",
+            "severity": "high",
+            "fingerprint": "41a92a37baa5ccec"
+          },
+          {
+            "id": "SEC-006",
+            "source_tool": "bandit",
+            "source": "static",
+            "file": "app.py",
+            "line": 31,
+            "line_text": "cursor = conn.execute(f\"SELECT id, name, price FROM items WHERE name = '{name}'\")",
+            "rule": "B608",
+            "title": "hardcoded_sql_expressions",
+            "severity": "medium",
+            "fingerprint": "9f5cf6526ef6e81d"
+          },
+          {
+            "id": "SEC-007",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": 1,
+            "line_text": "PyYAML==5.3",
+            "rule": "pyyaml:PYSEC-2020-96",
+            "title": "pyyaml 5.3: PYSEC-2020-96",
+            "severity": "high",
+            "fingerprint": "3a691c0ae5a3d0c9"
+          },
+          {
+            "id": "SEC-008",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": 1,
+            "line_text": "PyYAML==5.3",
+            "rule": "pyyaml:PYSEC-2021-142",
+            "title": "pyyaml 5.3: PYSEC-2021-142",
+            "severity": "high",
+            "fingerprint": "8213f4d3d9d38e4c"
+          },
+          {
+            "id": "SEC-009",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": 2,
+            "line_text": "requests==2.19.1",
+            "rule": "requests:PYSEC-2018-28",
+            "title": "requests 2.19.1: PYSEC-2018-28",
+            "severity": "high",
+            "fingerprint": "4f564453fd271ecf"
+          },
+          {
+            "id": "SEC-010",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": 2,
+            "line_text": "requests==2.19.1",
+            "rule": "requests:PYSEC-2023-74",
+            "title": "requests 2.19.1: PYSEC-2023-74",
+            "severity": "high",
+            "fingerprint": "941f7d39b5103a44"
+          },
+          {
+            "id": "SEC-011",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": 2,
+            "line_text": "requests==2.19.1",
+            "rule": "requests:PYSEC-2026-1873",
+            "title": "requests 2.19.1: PYSEC-2026-1873",
+            "severity": "high",
+            "fingerprint": "00474080d9d0ecf3"
+          },
+          {
+            "id": "SEC-012",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": 2,
+            "line_text": "requests==2.19.1",
+            "rule": "requests:PYSEC-2026-1872",
+            "title": "requests 2.19.1: PYSEC-2026-1872",
+            "severity": "high",
+            "fingerprint": "ca27dd25ddc658b0"
+          },
+          {
+            "id": "SEC-013",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": 2,
+            "line_text": "requests==2.19.1",
+            "rule": "requests:PYSEC-2026-2275",
+            "title": "requests 2.19.1: PYSEC-2026-2275",
+            "severity": "high",
+            "fingerprint": "d804ff1f910b9f35"
+          },
+          {
+            "id": "SEC-014",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "idna:PYSEC-2024-60",
+            "title": "idna 2.7: PYSEC-2024-60",
+            "severity": "high",
+            "fingerprint": "2736e1cd700ce5dd"
+          },
+          {
+            "id": "SEC-015",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "idna:PYSEC-2026-215",
+            "title": "idna 2.7: PYSEC-2026-215",
+            "severity": "high",
+            "fingerprint": "568d0df53c141259"
+          },
+          {
+            "id": "SEC-016",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "urllib3:PYSEC-2019-133",
+            "title": "urllib3 1.23: PYSEC-2019-133",
+            "severity": "high",
+            "fingerprint": "17135b850eef4087"
+          },
+          {
+            "id": "SEC-017",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "urllib3:PYSEC-2019-132",
+            "title": "urllib3 1.23: PYSEC-2019-132",
+            "severity": "high",
+            "fingerprint": "a75a709bddf56508"
+          },
+          {
+            "id": "SEC-018",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "urllib3:PYSEC-2020-148",
+            "title": "urllib3 1.23: PYSEC-2020-148",
+            "severity": "high",
+            "fingerprint": "65b00b3913cc8454"
+          },
+          {
+            "id": "SEC-019",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "urllib3:PYSEC-2023-192",
+            "title": "urllib3 1.23: PYSEC-2023-192",
+            "severity": "high",
+            "fingerprint": "6fcd62203903ddb2"
+          },
+          {
+            "id": "SEC-020",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "urllib3:PYSEC-2023-207",
+            "title": "urllib3 1.23: PYSEC-2023-207",
+            "severity": "high",
+            "fingerprint": "40a490ae07f17ff4"
+          },
+          {
+            "id": "SEC-021",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "urllib3:PYSEC-2023-212",
+            "title": "urllib3 1.23: PYSEC-2023-212",
+            "severity": "high",
+            "fingerprint": "6c110384115997d4"
+          },
+          {
+            "id": "SEC-022",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "urllib3:PYSEC-2026-141",
+            "title": "urllib3 1.23: PYSEC-2026-141",
+            "severity": "high",
+            "fingerprint": "3501751db4f18324"
+          },
+          {
+            "id": "SEC-023",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "urllib3:PYSEC-2026-1999",
+            "title": "urllib3 1.23: PYSEC-2026-1999",
+            "severity": "high",
+            "fingerprint": "d86c6e114e5884dc"
+          },
+          {
+            "id": "SEC-024",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "urllib3:PYSEC-2026-1995",
+            "title": "urllib3 1.23: PYSEC-2026-1995",
+            "severity": "high",
+            "fingerprint": "c8ba3ded5d7e650f"
+          },
+          {
+            "id": "SEC-025",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "urllib3:PYSEC-2026-1994",
+            "title": "urllib3 1.23: PYSEC-2026-1994",
+            "severity": "high",
+            "fingerprint": "b27d662188e834b6"
+          },
+          {
+            "id": "SEC-026",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "urllib3:PYSEC-2026-1996",
+            "title": "urllib3 1.23: PYSEC-2026-1996",
+            "severity": "high",
+            "fingerprint": "2e7a880599c6da79"
+          },
+          {
+            "id": "SEC-027",
+            "source_tool": "pip-audit",
+            "source": "static",
+            "file": "requirements.txt",
+            "line": null,
+            "line_text": null,
+            "rule": "urllib3:PYSEC-2026-4177",
+            "title": "urllib3 1.23: PYSEC-2026-4177",
+            "severity": "high",
+            "fingerprint": "ead66d1bfe8e6f5b"
+          },
+          {
+            "id": "QA-001",
+            "source_tool": "ruff",
+            "source": "static",
+            "file": "helpers.py",
+            "line": 4,
+            "line_text": "import os",
+            "rule": "F401",
+            "title": "F401",
+            "severity": "low",
+            "fingerprint": "ca14eb2d73a3ee75"
+          },
+          {
+            "id": "QA-002",
+            "source_tool": "ruff",
+            "source": "static",
+            "file": "helpers.py",
+            "line": 6,
+            "line_text": "import sys",
+            "rule": "F401",
+            "title": "F401",
+            "severity": "low",
+            "fingerprint": "13e4cc019de535d4"
+          },
+          {
+            "id": "QA-003",
+            "source_tool": "ruff",
+            "source": "static",
+            "file": "helpers.py",
+            "line": 10,
+            "line_text": "label = f\"item\"",
+            "rule": "F541",
+            "title": "F541",
+            "severity": "low",
+            "fingerprint": "dd684e5de30c9365"
+          },
+          {
+            "id": "QA-004",
+            "source_tool": "ruff",
+            "source": "static",
+            "file": "helpers.py",
+            "line": 11,
+            "line_text": "if item == None:",
+            "rule": "E711",
+            "title": "E711",
+            "severity": "low",
+            "fingerprint": "867ef6777663d503"
+          },
+          {
+            "id": "TEST-001",
+            "source_tool": "pytest",
+            "source": "static",
+            "file": null,
+            "line": null,
+            "line_text": null,
+            "rule": null,
+            "title": "Test suite not passing",
+            "severity": "medium",
+            "fingerprint": "e25a1a4a7ac18bed"
+          },
+          {
+            "id": "SEC-028",
+            "source_tool": "llm-review",
+            "source": "llm",
+            "file": "app.py",
+            "line": 10,
+            "line_text": "import requests",
+            "rule": null,
+            "title": "Hardcoded database password",
+            "severity": "high",
+            "fingerprint": "d6c002c81cae8979"
+          },
+          {
+            "id": "SEC-029",
+            "source_tool": "llm-review",
+            "source": "llm",
+            "file": "app.py",
+            "line": 17,
+            "line_text": "with open(path) as f:",
+            "rule": null,
+            "title": "SQL Injection vulnerability",
+            "severity": "high",
+            "fingerprint": "0990095c26284e97"
+          }
+        ],
+        "matched": {
+          "a1-sql-injection": {
+            "static": true,
+            "llm": false
+          },
+          "a1-shell-true": {
+            "static": true,
+            "llm": false
+          },
+          "a1-yaml-load": {
+            "static": true,
+            "llm": true
+          },
+          "a1-verify-false": {
+            "static": true,
+            "llm": false
+          },
+          "a1-hardcoded-password": {
+            "static": true,
+            "llm": true
+          },
+          "a1-pin-pyyaml": {
+            "static": true,
+            "llm": false
+          },
+          "a1-pin-requests": {
+            "static": true,
+            "llm": false
+          },
+          "a1-unused-os": {
+            "static": true,
+            "llm": false
+          },
+          "a1-unused-sys": {
+            "static": true,
+            "llm": false
+          },
+          "a1-eq-none": {
+            "static": true,
+            "llm": false
+          },
+          "a1-fstring-no-placeholder": {
+            "static": true,
+            "llm": false
+          }
+        },
+        "audit_incomplete": false,
+        "incomplete_reason": null,
+        "summary": {
+          "run_id": "20261009-163717-detect",
+          "repo": "/var/folders/66/g_83gvj96gd2jy44vp17xgd80000gn/T/zweigeeks-bench-a1_inventory_service-r0-px8rsfbn/detect",
+          "mode": "audit",
+          "stop_reason": "audit_only",
+          "wall_time_s": 97.4,
+          "audits": 1,
+          "fix_passes": 0,
+          "fix_attempts": 0,
+          "review_cache_hits": 0,
+          "dismissed": 0,
+          "speculative_dropped": 0,
+          "needs_manual_fix": 0,
+          "fixes_applied": {
+            "llm": 0,
+            "deterministic": 0,
+            "improvement": 0
+          },
+          "rejections_by_reason": {},
+          "findings_by_source": {
+            "bandit": {
+              "first": 6,
+              "last": 6
+            },
+            "llm-review": {
+              "first": 2,
+              "last": 2
+            },
+            "pip-audit": {
+              "first": 21,
+              "last": 21
+            },
+            "pytest": {
+              "first": 1,
+              "last": 1
+            },
+            "ruff": {
+              "first": 4,
+              "last": 4
+            }
+          },
+          "findings_total": 34,
+          "llm_calls": {
+            "auditor": {
+              "calls": 3,
+              "seconds": 45.3,
+              "failed": 0
+            },
+            "fixer": {
+              "calls": 1,
+              "seconds": 44.7,
+              "failed": 0
+            }
+          },
+          "llm_total": {
+            "calls": 4,
+            "seconds": 90.0
+          },
+          "log_path": "/var/folders/66/g_83gvj96gd2jy44vp17xgd80000gn/T/zweigeeks-bench-a1_inventory_service-r0-px8rsfbn/reports/20261009-163717-detect/run.jsonl"
+        },
+        "seconds": 97.5
+      },
+      "fixing": {
+        "behaviour_before": {
+          "test_app::test_fetch_price_returns_the_price_field": "passed",
+          "test_app::test_archive_logs_creates_the_archive": "passed",
+          "test_app::test_find_item_returns_matching_rows": "passed",
+          "test_app::test_connect_opens_the_inventory_database": "passed",
+          "test_helpers::test_describe_none_returns_the_label": "passed",
+          "test_helpers::test_describe_serialises_items": "passed"
+        },
+        "stop_reason": "no_progress",
+        "applied_files": [
+          "app.py",
+          "helpers.py",
+          "requirements.txt"
+        ],
+        "summary": {
+          "run_id": "20261009-163855-fix",
+          "repo": "/var/folders/66/g_83gvj96gd2jy44vp17xgd80000gn/T/zweigeeks-bench-a1_inventory_service-r0-px8rsfbn/fix",
+          "mode": "fix",
+          "stop_reason": "no_progress",
+          "wall_time_s": 367.5,
+          "audits": 2,
+          "fix_passes": 2,
+          "fix_attempts": 41,
+          "review_cache_hits": 2,
+          "dismissed": 5,
+          "speculative_dropped": 0,
+          "needs_manual_fix": 2,
+          "fixes_applied": {
+            "llm": 4,
+            "deterministic": 24,
+            "improvement": 2
+          },
+          "rejections_by_reason": {
+            "dismissal_refused": 5,
+            "not_verified": 1
+          },
+          "findings_by_source": {
+            "bandit": {
+              "first": 6,
+              "last": 3
+            },
+            "llm-review": {
+              "first": 2,
+              "last": 2
+            },
+            "pip-audit": {
+              "first": 21,
+              "last": 0
+            },
+            "pytest": {
+              "first": 1,
+              "last": 1
+            },
+            "ruff": {
+              "first": 4,
+              "last": 0
+            }
+          },
+          "findings_total": 6,
+          "llm_calls": {
+            "auditor": {
+              "calls": 3,
+              "seconds": 40.1,
+              "failed": 0
+            },
+            "fixer": {
+              "calls": 18,
+              "seconds": 230.8,
+              "failed": 0
+            },
+            "verifier": {
+              "calls": 7,
+              "seconds": 75.1,
+              "failed": 0
+            }
+          },
+          "llm_total": {
+            "calls": 28,
+            "seconds": 346.0
+          },
+          "log_path": "/var/folders/66/g_83gvj96gd2jy44vp17xgd80000gn/T/zweigeeks-bench-a1_inventory_service-r0-px8rsfbn/reports/20261009-163855-fix/run.jsonl",
+          "files_applied": [
+            "app.py",
+            "helpers.py",
+            "requirements.txt"
+          ],
+          "files_skipped": [],
+          "skipped_patch": null,
+          "fixes_patch": "/var/folders/66/g_83gvj96gd2jy44vp17xgd80000gn/T/zweigeeks-bench-a1_inventory_service-r0-px8rsfbn/reports/20261009-163855-fix/fixes.patch"
+        },
+        "attempts": [
+          {
+            "finding_id": "SEC-007",
+            "fingerprint": "3a691c0ae5a3d0c9",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": 1,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-008",
+            "fingerprint": "8213f4d3d9d38e4c",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": 1,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-009",
+            "fingerprint": "4f564453fd271ecf",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": 2,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-010",
+            "fingerprint": "941f7d39b5103a44",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": 2,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-011",
+            "fingerprint": "00474080d9d0ecf3",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": 2,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-012",
+            "fingerprint": "ca27dd25ddc658b0",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": 2,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-013",
+            "fingerprint": "d804ff1f910b9f35",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": 2,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-014",
+            "fingerprint": "2736e1cd700ce5dd",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-015",
+            "fingerprint": "568d0df53c141259",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-016",
+            "fingerprint": "17135b850eef4087",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-017",
+            "fingerprint": "a75a709bddf56508",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-018",
+            "fingerprint": "65b00b3913cc8454",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-019",
+            "fingerprint": "6fcd62203903ddb2",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-020",
+            "fingerprint": "40a490ae07f17ff4",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-021",
+            "fingerprint": "6c110384115997d4",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-022",
+            "fingerprint": "3501751db4f18324",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-023",
+            "fingerprint": "d86c6e114e5884dc",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-024",
+            "fingerprint": "c8ba3ded5d7e650f",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-025",
+            "fingerprint": "b27d662188e834b6",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-026",
+            "fingerprint": "2e7a880599c6da79",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-027",
+            "fingerprint": "ead66d1bfe8e6f5b",
+            "source_tool": "pip-audit",
+            "file": "requirements.txt",
+            "line": null,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.0,
+            "source": "static"
+          },
+          {
+            "finding_id": "QA-001",
+            "fingerprint": "ca14eb2d73a3ee75",
+            "source_tool": "ruff",
+            "file": "helpers.py",
+            "line": 4,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.11,
+            "source": "static"
+          },
+          {
+            "finding_id": "QA-002",
+            "fingerprint": "13e4cc019de535d4",
+            "source_tool": "ruff",
+            "file": "helpers.py",
+            "line": 6,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.11,
+            "source": "static"
+          },
+          {
+            "finding_id": "QA-003",
+            "fingerprint": "dd684e5de30c9365",
+            "source_tool": "ruff",
+            "file": "helpers.py",
+            "line": 10,
+            "kind": "deterministic",
+            "applied": true,
+            "reason": null,
+            "duration_s": 0.11,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-028",
+            "fingerprint": "d6c002c81cae8979",
+            "source_tool": "llm-review",
+            "file": "app.py",
+            "line": 10,
+            "kind": "llm",
+            "applied": false,
+            "reason": "dismissed",
+            "duration_s": 17.66,
+            "source": "llm"
+          },
+          {
+            "finding_id": "SEC-029",
+            "fingerprint": "0990095c26284e97",
+            "source_tool": "llm-review",
+            "file": "app.py",
+            "line": 17,
+            "kind": "llm",
+            "applied": true,
+            "reason": null,
+            "duration_s": 34.28,
+            "source": "llm"
+          },
+          {
+            "finding_id": "SEC-004",
+            "fingerprint": "ddb4c9d8b294b038",
+            "source_tool": "bandit",
+            "file": "app.py",
+            "line": 22,
+            "kind": "llm",
+            "applied": false,
+            "reason": "dismissal_refused",
+            "duration_s": 10.14,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-004",
+            "fingerprint": "ddb4c9d8b294b038",
+            "source_tool": "bandit",
+            "file": "app.py",
+            "line": 22,
+            "kind": "llm",
+            "applied": false,
+            "reason": "dismissal_refused",
+            "duration_s": 6.28,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-004",
+            "fingerprint": "ddb4c9d8b294b038",
+            "source_tool": "bandit",
+            "file": "app.py",
+            "line": 22,
+            "kind": "llm",
+            "applied": false,
+            "reason": "dismissal_refused",
+            "duration_s": 4.96,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-005",
+            "fingerprint": "41a92a37baa5ccec",
+            "source_tool": "bandit",
+            "file": "app.py",
+            "line": 26,
+            "kind": "llm",
+            "applied": false,
+            "reason": "not_verified",
+            "duration_s": 21.34,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-005",
+            "fingerprint": "41a92a37baa5ccec",
+            "source_tool": "bandit",
+            "file": "app.py",
+            "line": 26,
+            "kind": "llm",
+            "applied": false,
+            "reason": "dismissal_refused",
+            "duration_s": 3.47,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-005",
+            "fingerprint": "41a92a37baa5ccec",
+            "source_tool": "bandit",
+            "file": "app.py",
+            "line": 26,
+            "kind": "llm",
+            "applied": false,
+            "reason": "dismissal_refused",
+            "duration_s": 10.8,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-002",
+            "fingerprint": "cf7470865e599b24",
+            "source_tool": "bandit",
+            "file": "app.py",
+            "line": 13,
+            "kind": "llm",
+            "applied": true,
+            "reason": null,
+            "duration_s": 20.48,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-003",
+            "fingerprint": "0eee943e30082e5e",
+            "source_tool": "bandit",
+            "file": "app.py",
+            "line": 19,
+            "kind": "llm",
+            "applied": true,
+            "reason": null,
+            "duration_s": 22.37,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-001",
+            "fingerprint": "0bd8547ce3b47167",
+            "source_tool": "bandit",
+            "file": "app.py",
+            "line": 8,
+            "kind": "llm",
+            "applied": false,
+            "reason": "dismissed",
+            "duration_s": 16.74,
+            "source": "static"
+          },
+          {
+            "finding_id": "QA-004",
+            "fingerprint": "867ef6777663d503",
+            "source_tool": "ruff",
+            "file": "helpers.py",
+            "line": 9,
+            "kind": "llm",
+            "applied": true,
+            "reason": null,
+            "duration_s": 13.39,
+            "source": "static"
+          },
+          {
+            "finding_id": "SEC-005",
+            "fingerprint": "458396cb92c316ce",
+            "source_tool": "llm-review",
+            "file": "app.py",
+            "line": 16,
+            "kind": "llm",
+            "applied": false,
+            "reason": "dismissed",
+            "duration_s": 7.8,
+            "source": "llm"
+          },
+          {
+            "finding_id": "SEC-004",
+            "fingerprint": "238ded88823ec90f",
+            "source_tool": "llm-review",
+            "file": "app.py",
+            "line": 17,
+            "kind": "llm",
+            "applied": false,
+            "reason": "dismissed",
+            "duration_s": 9.97,
+            "source": "llm"
+          },
+          {
+            "finding_id": "IMP-001",
+            "fingerprint": null,
+            "source_tool": "jax-review",
+            "file": "app.py",
+            "line": null,
+            "kind": "improvement",
+            "applied": true,
+            "reason": null,
+            "duration_s": 26.72,
+            "source": "other"
+          },
+          {
+            "finding_id": "IMP-002",
+            "fingerprint": null,
+            "source_tool": "jax-review",
+            "file": "app.py",
+            "line": null,
+            "kind": "improvement",
+            "applied": true,
+            "reason": null,
+            "duration_s": 27.75,
+            "source": "other"
+          },
+          {
+            "finding_id": "IMP-003",
+            "fingerprint": null,
+            "source_tool": "jax-review",
+            "file": "app.py",
+            "line": null,
+            "kind": "improvement",
+            "applied": false,
+            "reason": "dismissed",
+            "duration_s": 8.7,
+            "source": "other"
+          }
+        ],
+        "fixed": {
+          "a1-sql-injection": true,
+          "a1-shell-true": true,
+          "a1-yaml-load": true,
+          "a1-verify-false": true,
+          "a1-hardcoded-password": true,
+          "a1-pin-pyyaml": true,
+          "a1-pin-requests": true,
+          "a1-unused-os": true,
+          "a1-unused-sys": true,
+          "a1-eq-none": true,
+          "a1-fstring-no-placeholder": true
+        },
+        "attributed": {
+          "a1-sql-injection": [],
+          "a1-shell-true": [],
+          "a1-yaml-load": [
+            "llm",
+            "static"
+          ],
+          "a1-verify-false": [],
+          "a1-hardcoded-password": [
+            "static"
+          ],
+          "a1-pin-pyyaml": [
+            "static"
+          ],
+          "a1-pin-requests": [
+            "static"
+          ],
+          "a1-unused-os": [
+            "static"
+          ],
+          "a1-unused-sys": [
+            "static"
+          ],
+          "a1-eq-none": [
+            "static"
+          ],
+          "a1-fstring-no-placeholder": [
+            "static"
+          ]
+        },
+        "behaviour_after": {
+          "test_app::test_fetch_price_returns_the_price_field": "passed",
+          "test_app::test_archive_logs_creates_the_archive": "failed",
+          "test_app::test_find_item_returns_matching_rows": "passed",
+          "test_app::test_connect_opens_the_inventory_database": "passed",
+          "test_helpers::test_describe_none_returns_the_label": "passed",
+          "test_helpers::test_describe_serialises_items": "passed"
+        },
+        "review_verdict": "needs_work",
+        "regressions": [
+          "test_app::test_archive_logs_creates_the_archive"
+        ],
+        "seconds": 370.5
+      },
+      "wall_seconds": 468.8
+    }
+  ]
+}

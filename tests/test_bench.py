@@ -57,6 +57,7 @@ def test_a_valid_truth_file_passes():
     ({"tier": "B", "bugs": [_bug(line_text="  return 1")]}, "must be stripped"),
     ({"tier": "B", "bugs": [_bug(tier="A")]}, "must match the case tier"),
     ({"tier": "B", "bugs": [_bug(), _bug()]}, "used twice"),
+    ({"tier": "B", "bugs": [_bug(id="p"), _bug(id="q")]}, "has the line_text 'return 1'"),
     ({"tier": "B", "bugs": [_bug(fix_check={"type": "absent_regex", "file": "a.py", "pattern": "("})]}, "doesn't compile"),
     ({"tier": "B", "bugs": [_bug(fix_check={"type": "test_passes", "path": "tests/test_x.py"})]}, "bug_tests/"),
     ({"tier": "B", "bugs": [_bug(fix_check={"type": "grep"})]}, "type must be one of"),
@@ -131,6 +132,36 @@ def test_a_tie_goes_to_the_bug_listed_first():
     assert core.assign(finding, list(reversed(bugs)), lines) == "q"
 
 
+def test_two_findings_a_line_off_credit_both_nearby_bugs():
+    # The LLM flags both bugs, one of them a line off: the second finding's
+    # nearest bug is already taken, so it goes to the other one in range.
+    findings = [{"source_tool": "llm-review", "file": "app.py", "line": n, "line_text": None} for n in (10, 11)]
+    assert core.assign_all(findings, _NEAR, _NEAR_LINES) == ["first", "second"]
+    assert core.score_detection(findings, _NEAR, _NEAR_LINES) == {
+        "first": {"static": False, "llm": True}, "second": {"static": False, "llm": True},
+    }
+
+
+def test_findings_on_one_line_count_once():
+    # Two rules flagging line 10 are about one thing: they don't also claim the bug three lines down.
+    findings = [{"source_tool": "ruff", "file": "app.py", "line": 10, "line_text": None, "rule": r} for r in ("F401", "E501")]
+    assert core.assign_all(findings, _NEAR, _NEAR_LINES) == ["first", "first"]
+
+
+def test_an_exact_text_match_never_moves_to_a_neighbour():
+    findings = [{"source_tool": "bandit", "file": "app.py", "line": 10, "line_text": "a = 1", "rule": r}
+                for r in ("B101", "B602")] + [{"source_tool": "bandit", "file": "app.py", "line": 11, "line_text": "a = 1"}]
+    assert core.assign_all(findings, _NEAR, _NEAR_LINES) == ["first", "first", "first"]
+
+
+def test_one_source_never_changes_another_sources_matches():
+    findings = [{"source_tool": "bandit", "file": "app.py", "line": 10, "line_text": None},
+                {"source_tool": "llm-review", "file": "app.py", "line": 11, "line_text": None}]
+    assert core.score_detection(findings, _NEAR, _NEAR_LINES) == {
+        "first": {"static": True, "llm": True}, "second": {"static": False, "llm": False},
+    }
+
+
 def test_one_applied_edit_is_credited_to_one_bug():
     by_fp = {"fp": {"source_tool": "bandit", "file": "app.py", "line": 12, "line_text": None}}
     attempts = [
@@ -138,6 +169,32 @@ def test_one_applied_edit_is_credited_to_one_bug():
         {"fingerprint": None, "source_tool": "jax-review", "file": "app.py", "line": 11, "applied": True},
     ]
     assert core.attribute_fixes(attempts, by_fp, _NEAR, _NEAR_LINES) == {"first": ["other"], "second": ["static"]}
+
+
+def test_edits_for_two_nearby_bugs_credit_both():
+    by_fp = {fp: {"source_tool": "llm-review", "file": "app.py", "line": n, "line_text": None}
+             for fp, n in (("fp-a", 10), ("fp-b", 11))}
+    attempts = [{"fingerprint": fp, "source_tool": "llm-review", "applied": True} for fp in ("fp-a", "fp-b", "fp-b")]
+    assert core.attribute_fixes(attempts, by_fp, _NEAR, _NEAR_LINES) == {"first": ["llm"], "second": ["llm"]}
+
+
+def test_later_audit_lines_are_mapped_back_to_the_original(tmp_path):
+    (tmp_path / "app.py").write_text("\n".join(["# pad"] * 9 + ["a = 1", "x = 0", "y = 0", "b = 2", "dup", "dup"]))
+    # A pass deleted two lines above: "b = 2" was flagged at line 11, which is nearer bug "first".
+    moved = core.anchor({"source_tool": "llm-review", "file": "app.py", "line": 11, "line_text": "y = 0"}, tmp_path)
+    assert moved["line"] == 12 and moved.get("anchored", True)
+    by_fp = {"fp": moved}
+    attempts = [{"fingerprint": "fp", "source_tool": "llm-review", "applied": True}]
+    assert core.attribute_fixes(attempts, by_fp, _NEAR, _NEAR_LINES) == {"first": [], "second": ["llm"]}
+
+
+@pytest.mark.parametrize("line_text", ["z = 9", "dup", None])  # new, repeated, unknown
+def test_a_later_finding_with_no_original_line_is_credited_to_every_bug_in_range(tmp_path, line_text):
+    (tmp_path / "app.py").write_text("\n".join(["# pad"] * 9 + ["a = 1", "x = 0", "y = 0", "b = 2", "dup", "dup"]))
+    finding = core.anchor({"source_tool": "llm-review", "file": "app.py", "line": 11, "line_text": line_text}, tmp_path)
+    assert finding["anchored"] is False
+    attempts = [{"fingerprint": "fp", "source_tool": "llm-review", "applied": True}]
+    assert core.attribute_fixes(attempts, {"fp": finding}, _NEAR, _NEAR_LINES) == {"first": ["llm"], "second": ["llm"]}
 
 
 def test_on_case_a1_no_finding_marks_two_bugs():
@@ -195,6 +252,7 @@ def _run(case, tier, repeat, *, bugs, matched, fixed, attributed, findings=(), f
          before=2, broken=0, attempts=(), calls=0, seconds=0.0) -> dict:
     return {
         "case": case, "tier": tier, "repeat": repeat, "seed": 42 + repeat, "bugs": bugs, "files": files,
+        "scoring": core.SCORING_VERSION,
         "detection": {"matched": matched, "findings": [f if isinstance(f, dict) else {"source": f} for f in findings]},
         "fixing": {
             "fixed": fixed, "attributed": attributed, "attempts": [{"source": s} for s in attempts],
@@ -259,37 +317,43 @@ def test_tier_metrics_pool_cases_and_spread_over_repeats():
 
     table = core.markdown({"started": "x", "repeats": 2, "seeds": "42..43", "passes": 3, "models": {}}, runs, agg)
     assert "| Recall | 0.00 (0.00–0.00) | 0.38 (0.25–0.50) | |" in table
-    assert "| False alarms per file (medium and above) | 0.15 (0.00–0.30) | 0.15 (0.10–0.20) | |" in table
+    assert "| False alarms per file | 0.15 (0.00–0.30) | 0.15 (0.10–0.20) | |" in table
     assert "worker crashed" in table
 
 
-def test_clean_control_findings_are_split_by_severity():
+def test_only_bandit_low_findings_leave_the_false_alarm_headline():
     findings = [
-        {"source": "static", "severity": "low"}, {"source": "static", "severity": "info"},
-        {"source": "static", "severity": "medium"}, {"source": "static"},            # missing: counts as medium+
-        {"source": "llm", "severity": "HIGH"}, {"source": "llm", "severity": "critical"},
-        {"source": "llm", "severity": "bogus"},                                    # unknown: counts as medium+
-        {"source": "llm", "severity": "low"},
+        {"source": "static", "source_tool": "bandit", "severity": "low"},
+        {"source": "static", "source_tool": "bandit", "severity": "info"},
+        {"source": "static", "source_tool": "bandit", "severity": "medium"},
+        {"source": "static", "source_tool": "bandit"},                               # missing: a false alarm
+        {"source": "static", "source_tool": "ruff", "severity": "low"},              # ruff is always "low"
+        {"source": "static", "source_tool": "ui-templates", "severity": "low"},
+        {"source": "static", "source_tool": "repo-hygiene", "severity": "low"},
+        {"source": "llm", "source_tool": "llm-review", "severity": "HIGH"},
+        {"source": "llm", "source_tool": "llm-review", "severity": "low"},          # the model's label, or none
+        {"source": "llm", "source_tool": "llm-review", "severity": "bogus"},
     ]
     c = core.run_counts(_run("c1", "C", 0, bugs=[], matched={}, fixed={}, attributed={}, findings=findings))
-    assert c["findings"] == {"static": 2, "llm": 3}
-    assert c["low_findings"] == {"static": 2, "llm": 1}
+    assert c["findings"] == {"static": 5, "llm": 3}
+    assert c["low_findings"] == {"static": 2, "llm": 0}
 
 
-def test_low_findings_never_enter_the_false_alarm_headline():
-    noise = [{"source": "static", "severity": "low", "rule": "B101"}] * 6 + [{"source": "static", "severity": "info"}]
+def test_bandit_defaults_never_enter_the_false_alarm_headline():
+    noise = [{"source": "static", "source_tool": "bandit", "severity": "low", "rule": "B101"}] * 6 + [
+        {"source": "static", "source_tool": "bandit", "severity": "info"}]
     runs = [_run("c1", "C", 0, bugs=[], matched={}, fixed={}, attributed={}, findings=noise, files=7)]
     c = core.aggregate(runs)["C"]
     assert c["false_alarms_per_file"]["static"] == {"mean": 0.0, "min": 0.0, "max": 0.0, "n": 1}
     assert c["low_findings_per_file"]["static"] == {"mean": 1.0, "min": 1.0, "max": 1.0, "n": 1}
     table = core.markdown({"started": "x", "repeats": 1, "seeds": "42", "passes": 1, "models": {}}, runs, core.aggregate(runs))
-    assert "| False alarms per file (medium and above) | 0.00 | 0.00 | |" in table
-    assert "| Low-severity findings per file | 1.00 | 0.00 | |" in table
+    assert "| False alarms per file | 0.00 | 0.00 | |" in table
+    assert "| Bandit low-severity findings per file | 1.00 | | |" in table
 
 
-def test_results_written_before_the_severity_split_still_aggregate():
-    # The shape bench/results/*.json had before: no low counts anywhere, and
-    # findings that may or may not carry a severity.
+def test_runs_scored_under_older_rules_are_left_out():
+    # The shape bench/results/*.json had before: no "scoring" field, and
+    # "matched" computed under rules that could credit one finding to two bugs.
     old = {
         "case": "c2_config_loader", "tier": "C", "repeat": 0, "seed": 42, "bugs": [], "files": 5,
         "detection": {"matched": {}, "findings": [
@@ -298,10 +362,13 @@ def test_results_written_before_the_severity_split_still_aggregate():
         "fixing": {"fixed": {}, "attributed": {}, "attempts": [], "behaviour_before": {"t::a": "passed"},
                    "behaviour_after": {"t::a": "passed"}, "regressions": [], "summary": {}, "applied_files": []},
     }
-    agg = core.aggregate([old])
-    assert agg["C"]["false_alarms_per_file"]["llm"]["mean"] == 0.2
-    assert agg["C"]["low_findings_per_file"]["static"]["mean"] == 0.2
-    core.markdown({"started": "x", "repeats": 1, "seeds": "42", "passes": 1, "models": {}}, [old], agg)
+    current = _run("c1", "C", 0, bugs=[], matched={}, fixed={}, attributed={}, files=4)
+    assert core.is_stale(old) and not core.is_stale(current)
+    agg = core.aggregate([old, current])
+    assert agg["C"]["cases"] == ["c1"]
+    table = core.markdown({"started": "x", "repeats": 1, "seeds": "42", "passes": 1, "models": {}}, [old, current], agg)
+    assert "scored under older rules (v1), left out" in table
+    assert core.aggregate([old]) == {}
 
 
 def test_spread_ignores_missing_values():
@@ -396,6 +463,7 @@ def test_harness_end_to_end_with_mocked_models(monkeypatch, tmp_path):
 
     data = json.loads(path.read_text())
     (r,) = data["runs"]
+    assert r["scoring"] == core.SCORING_VERSION
     assert r["detection"]["matched"] == {
         "t1-unused-import": {"static": True, "llm": False},
         "t1-average-denominator": {"static": False, "llm": True},
