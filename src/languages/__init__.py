@@ -10,14 +10,26 @@ from pathlib import Path
 from typing import Optional
 
 from .base import AuditContext, LanguageAdapter, NamesResult, Step, StepResult, new_finding
+from .cpp import CppAdapter
+from .csharp import CSharpAdapter
+from .go import GoAdapter
+from .java import JavaAdapter
 from .javascript import JavaScriptAdapter
 from .php import PhpAdapter
 from .python import PythonAdapter
+from .ruby import RubyAdapter
+from .rust import RustAdapter
 
 ADAPTERS: list[LanguageAdapter] = [
     PythonAdapter(),
     PhpAdapter(),
     JavaScriptAdapter(),
+    GoAdapter(),
+    RustAdapter(),
+    JavaAdapter(),
+    RubyAdapter(),
+    CppAdapter(),
+    CSharpAdapter(),
 ]
 
 # Never scanned when guessing the stack from file extensions.

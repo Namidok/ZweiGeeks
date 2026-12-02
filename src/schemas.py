@@ -107,8 +107,10 @@ class AuditReport(BaseModel):
 
         Excluded, because no edit to a file by the Fixer can resolve them:
         findings without a file (a whole-suite pytest failure), repo-hygiene
-        findings (a leaked key needs rotating, a missing file restoring),
-        pip-audit findings (handled by the deterministic pin bump instead),
+        and gitleaks findings (a leaked key needs rotating and purging from
+        history, a missing file restoring), dependency advisories from
+        pip-audit (handled by the deterministic pin bump instead) and
+        osv-scanner (a lockfile is regenerated, not hand-edited),
         and findings the Fixer already gave up on. Only fixable findings can
         keep the audit<->fix loop going; everything else is just reported.
         """
@@ -131,7 +133,7 @@ class AuditReport(BaseModel):
 
 
 _SEVERITY_RANK = {Severity.INFO: 0, Severity.LOW: 1, Severity.MEDIUM: 2, Severity.HIGH: 3, Severity.CRITICAL: 4}
-_NOT_LLM_FIXABLE = {"repo-hygiene", "pytest", "pip-audit"}
+_NOT_LLM_FIXABLE = {"repo-hygiene", "pytest", "pip-audit", "osv-scanner", "gitleaks"}
 
 
 class FixAttempt(BaseModel):

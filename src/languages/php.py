@@ -1,7 +1,8 @@
 """PHP: broken require/include targets (with the repo-hygiene checks);
 `php -l` (or tree-sitter's PHP grammar without PHP installed) as the syntax
-gate, and a gate against calls to functions that exist nowhere in the repo
-or in PHP itself.
+gate, the generic tree-sitter gate against deleted functions/classes/methods,
+and a gate against calls to functions that exist nowhere in the repo or in
+PHP itself.
 
 Moved unchanged from agents/auditor.py and agents/fixer.py (see
 tests/test_python_php_regression.py).
@@ -198,4 +199,5 @@ class PhpAdapter(LanguageAdapter):
         return undefined_functions(repo_path, path, old, new)
 
     def gate_support(self, repo_path: str) -> dict[str, Optional[str]]:
-        return {"syntax": "php -l" if shutil.which("php") else "tree-sitter", "symbols": None, "build": None}
+        ts = "tree-sitter" if self._has_grammar() else None
+        return {"syntax": "php -l" if shutil.which("php") else ts, "symbols": ts, "build": None}

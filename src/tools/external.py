@@ -1,0 +1,49 @@
+"""The one door to optional external tools (semgrep, osv-scanner, gitleaks,
+eslint, go, cargo, ...).
+
+Every adapter finds and runs them through `which` and `run`, so a missing
+tool is a clean "not installed" (skipped with a reason, never a crash or a
+false "clean"), and the test suite can replace both functions: it does, and
+any call it didn't mock fails loudly (tests/conftest.py).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Optional
+
+
+def which(name: str, repo_path: Optional[str] = None) -> Optional[str]:
+    """Path of a CLI tool, or None. With repo_path, a project-local copy
+    (node_modules/.bin, as npm installs eslint/tsc) is preferred."""
+    if repo_path:
+        local = Path(repo_path) / "node_modules" / ".bin" / name
+        if local.is_file() and os.access(local, os.X_OK):
+            return str(local)
+    return shutil.which(name)
+
+
+def run(
+    cmd: list[str],
+    cwd: Optional[str] = None,
+    timeout: float = 300,
+    input: Optional[str] = None,
+    env: Optional[dict] = None,
+) -> subprocess.CompletedProcess:
+    """subprocess.run with captured text output. Raises what subprocess.run
+    raises (FileNotFoundError, TimeoutExpired); callers turn those into skips."""
+    return subprocess.run(
+        cmd, cwd=cwd, timeout=timeout, input=input, capture_output=True, text=True,
+        env={**os.environ, **env} if env else None,
+    )
+
+
+def first_line(text: Optional[str], limit: int = 200) -> str:
+    """The first non-blank line of a tool's output, for skip reasons."""
+    for line in (text or "").splitlines():
+        if line.strip():
+            return line.strip()[:limit]
+    return "no output"

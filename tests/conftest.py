@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from src import config, ollama_client
+from src.tools import external
 
 
 class _NoRealOllama:
@@ -26,6 +27,20 @@ class _NoRealOllama:
 def _isolate_from_ollama(monkeypatch):
     monkeypatch.setattr(ollama_client.ollama, "Client", _NoRealOllama)
     monkeypatch.setattr(config, "OLLAMA_AUTO_RESTART_ON_TIMEOUT", False)
+
+
+def _unmocked_external_run(cmd, *args, **kwargs):
+    raise RuntimeError(f"test ran an external tool without mocking it: {cmd[:3]}")
+
+
+@pytest.fixture(autouse=True)
+def _no_external_tools(monkeypatch):
+    """The optional tools (semgrep, osv-scanner, gitleaks, eslint, go, ...)
+    are "not installed" for every test, whatever this machine has, so
+    results never depend on it; a test that wants one mocks external.which
+    and external.run. Running one unmocked fails loudly."""
+    monkeypatch.setattr(external, "which", lambda name, repo_path=None: None)
+    monkeypatch.setattr(external, "run", _unmocked_external_run)
 
 
 @pytest.fixture(autouse=True)
@@ -79,3 +94,32 @@ def vuln_repo(git_repo):
     git(git_repo, "add", "-A")
     git(git_repo, "commit", "-q", "-m", "fixture")
     return git_repo
+
+
+TOOL_OUTPUT = FIXTURES / "tool_output"
+
+
+def proc(stdout: str = "", stderr: str = "", returncode: int = 0) -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+def fake_tools(monkeypatch, outputs: dict) -> list:
+    """Pretends the named external tools are installed. `outputs` maps a
+    tool name to a CompletedProcess (see proc()) or to a function
+    (cmd, cwd) -> CompletedProcess. Returns the list of commands run."""
+    calls: list = []
+
+    def _which(name, repo_path=None):
+        return f"/opt/fake/bin/{name}" if name in outputs else None
+
+    def _run(cmd, cwd=None, timeout=300, input=None, env=None):
+        calls.append(list(cmd))
+        tool = Path(cmd[0]).name
+        if tool not in outputs:
+            raise RuntimeError(f"test ran {tool} without faking it")
+        out = outputs[tool]
+        return out(cmd, cwd) if callable(out) else out
+
+    monkeypatch.setattr(external, "which", _which)
+    monkeypatch.setattr(external, "run", _run)
+    return calls

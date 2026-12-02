@@ -121,3 +121,14 @@ PROTECT_DIRTY_FILES = os.environ.get("ZWEIGEEKS_PROTECT_DIRTY", "0") == "1"
 JAX_APPLY_IMPROVEMENTS = os.environ.get("JAX_APPLY_IMPROVEMENTS", "1") != "0"
 JAX_MAX_IMPROVEMENTS = int(os.environ.get("JAX_MAX_IMPROVEMENTS", "5"))
 
+
+# --- optional external tools (all skipped, with a reason, when not installed) ---
+
+# Semgrep rules: empty = ZweiGeeks' local ruleset (src/rules/semgrep.yml),
+# which works offline. "p/default" or "auto" use the Semgrep registry
+# (network; "auto" also sends Semgrep usage metrics).
+SEMGREP_CONFIG = os.environ.get("SEMGREP_CONFIG", "")
+# osv-scanner sends package names and versions (never code) to osv.dev.
+# Set to 1 to use its offline database instead (`--offline-vulnerabilities`;
+# download it first with `osv-scanner --download-offline-databases`).
+OSV_SCANNER_OFFLINE = os.environ.get("OSV_SCANNER_OFFLINE", "0") == "1"

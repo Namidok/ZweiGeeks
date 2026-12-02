@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..schemas import Category, Finding, FixAttempt, Severity
+from . import treesitter
 
 EventCallback = Optional[Callable[[str, dict], None]]
 
@@ -192,13 +193,16 @@ class LanguageAdapter:
     # --- gates for an LLM edit to one of this language's files -------------
 
     def syntax_gate(self, path: str, old: str, new: str) -> Optional[str]:
-        """Why the edit breaks syntax that was fine before, or None."""
-        return None
+        """Why the edit breaks syntax that was fine before, or None. Default:
+        the tree-sitter grammar may not find more errors than before."""
+        return treesitter.syntax_regression(path, old, new)
 
     def symbols_gate(self, path: str, old: str, new: str) -> Optional[str]:
         """The functions/classes/methods the edit deletes (comma-separated),
-        or None. A targeted fix never needs to delete one."""
-        return None
+        or None. A targeted fix never needs to delete one. Default: from the
+        tree-sitter grammar."""
+        removed = treesitter.removed_symbols(path, old, new)
+        return ", ".join(removed) if removed else None
 
     def names_gate(self, repo_path: str, path: str, old: str, new: str) -> NamesResult:
         """Names the edit uses that are defined nowhere in the file."""
@@ -226,4 +230,8 @@ class LanguageAdapter:
     def gate_support(self, repo_path: str) -> dict[str, Optional[str]]:
         """What checks an edit to this language's files: {"syntax", "symbols",
         "build"} -> the tool doing it, or None when nothing does."""
-        return {"syntax": None, "symbols": None, "build": None}
+        ts = "tree-sitter" if self._has_grammar() else None
+        return {"syntax": ts, "symbols": ts, "build": None}
+
+    def _has_grammar(self) -> bool:
+        return any(treesitter.available(treesitter.grammar_for(f"x{ext}")) for ext in self.source_extensions)

@@ -9,4 +9,4 @@ class JavaScriptAdapter(LanguageAdapter):
     name = "node"
     display_name = "JavaScript/TypeScript"
     markers = ("package.json",)
-    source_extensions = frozenset({".js", ".ts", ".jsx", ".tsx"})
+    source_extensions = frozenset({".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"})

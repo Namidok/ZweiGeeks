@@ -1,0 +1,161 @@
+# ZweiGeeks' local Semgrep ruleset: a small, offline baseline for every
+# language with an adapter. Deliberately narrow - each rule matches code that
+# is wrong as written, so a match is worth a fix attempt. Python is left to
+# bandit (no duplicate findings). Set SEMGREP_CONFIG (e.g. "p/default" or
+# "auto", both need network) to use a larger registry ruleset instead.
+rules:
+  # --- JavaScript / TypeScript ---------------------------------------------
+  - id: js-eval-dynamic
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: eval() runs a string built at runtime as code; anyone who controls it can run arbitrary code.
+    metadata: {category: security, cwe: "CWE-95"}
+    patterns:
+      - pattern: eval($X)
+      - pattern-not: eval("...")
+  - id: js-new-function-dynamic
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: new Function() compiles a runtime string into code, like eval().
+    metadata: {category: security, cwe: "CWE-95"}
+    patterns:
+      - pattern: new Function(..., $X)
+      - pattern-not: new Function(..., "...")
+  - id: js-child-process-shell-concat
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A shell command is built from concatenated values; pass arguments as an array to execFile/spawn instead.
+    metadata: {category: security, cwe: "CWE-78"}
+    pattern-either:
+      - pattern: $CP.exec($A + $B, ...)
+      - pattern: $CP.execSync($A + $B, ...)
+      - pattern: exec($A + $B, ...)
+      - pattern: execSync($A + $B, ...)
+      - pattern: $CP.exec(`...${$X}...`, ...)
+      - pattern: $CP.execSync(`...${$X}...`, ...)
+      - pattern: exec(`...${$X}...`, ...)
+      - pattern: execSync(`...${$X}...`, ...)
+  - id: js-sql-concat
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: SQL is built by string concatenation; use a parameterised query.
+    metadata: {category: security, cwe: "CWE-89"}
+    pattern-either:
+      - pattern: $DB.query("$SQL" + $X, ...)
+      - pattern: $DB.query(`$SQL${$X}...`, ...)
+      - pattern: $DB.execute("$SQL" + $X, ...)
+  - id: js-tls-reject-unauthorized-off
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: TLS certificate validation is switched off.
+    metadata: {category: security, cwe: "CWE-295"}
+    pattern-either:
+      - pattern: "{..., rejectUnauthorized: false, ...}"
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+
+  # --- Go --------------------------------------------------------------------
+  - id: go-exec-shell-dynamic
+    languages: [go]
+    severity: ERROR
+    message: A command runs through a shell with a runtime string; pass the program and its arguments separately.
+    metadata: {category: security, cwe: "CWE-78"}
+    patterns:
+      - pattern-either:
+          - pattern: exec.Command("sh", "-c", $X)
+          - pattern: exec.Command("bash", "-c", $X)
+          - pattern: exec.CommandContext($CTX, "sh", "-c", $X)
+          - pattern: exec.CommandContext($CTX, "bash", "-c", $X)
+      - pattern-not: exec.Command($SH, "-c", "...")
+      - pattern-not: exec.CommandContext($CTX, $SH, "-c", "...")
+  - id: go-tls-insecure-skip-verify
+    languages: [go]
+    severity: ERROR
+    message: InsecureSkipVerify turns off TLS certificate validation.
+    metadata: {category: security, cwe: "CWE-295"}
+    pattern: "tls.Config{..., InsecureSkipVerify: true, ...}"
+  - id: go-sql-sprintf
+    languages: [go]
+    severity: ERROR
+    message: SQL is built with fmt.Sprintf; use a placeholder (?, $1) and pass the value as an argument.
+    metadata: {category: security, cwe: "CWE-89"}
+    pattern-either:
+      - pattern: $DB.Query(fmt.Sprintf(...), ...)
+      - pattern: $DB.QueryRow(fmt.Sprintf(...), ...)
+      - pattern: $DB.Exec(fmt.Sprintf(...), ...)
+      - pattern: $DB.QueryContext($CTX, fmt.Sprintf(...), ...)
+      - pattern: $DB.ExecContext($CTX, fmt.Sprintf(...), ...)
+
+  # --- Java ------------------------------------------------------------------
+  - id: java-runtime-exec-concat
+    languages: [java]
+    severity: ERROR
+    message: Runtime.exec() is given a command string built at runtime; use ProcessBuilder with separate arguments.
+    metadata: {category: security, cwe: "CWE-78"}
+    pattern: Runtime.getRuntime().exec($A + $B)
+  - id: java-sql-concat
+    languages: [java]
+    severity: ERROR
+    message: SQL is built by string concatenation; use a PreparedStatement with ? placeholders.
+    metadata: {category: security, cwe: "CWE-89"}
+    pattern-either:
+      - pattern: $STMT.executeQuery("$SQL" + $X)
+      - pattern: $STMT.executeUpdate("$SQL" + $X)
+      - pattern: $STMT.execute("$SQL" + $X)
+
+  # --- C# --------------------------------------------------------------------
+  - id: csharp-sql-concat
+    languages: [csharp]
+    severity: ERROR
+    message: SQL is built by string concatenation; use SqlParameter / parameterised queries.
+    metadata: {category: security, cwe: "CWE-89"}
+    pattern-either:
+      - pattern: new SqlCommand("$SQL" + $X, ...)
+      - pattern: new SqlCommand($"...{$X}...", ...)
+
+  # --- Ruby ------------------------------------------------------------------
+  - id: ruby-eval-dynamic
+    languages: [ruby]
+    severity: ERROR
+    message: eval() runs a string built at runtime as code.
+    metadata: {category: security, cwe: "CWE-95"}
+    patterns:
+      - pattern: eval($X)
+      - pattern-not: eval("...")
+  - id: ruby-system-interpolated
+    languages: [ruby]
+    severity: ERROR
+    message: A shell command is built with string interpolation; pass the program and arguments separately.
+    metadata: {category: security, cwe: "CWE-78"}
+    pattern-either:
+      - pattern: system("...#{$X}...")
+      - pattern: "`...#{$X}...`"
+
+  # --- PHP -------------------------------------------------------------------
+  - id: php-eval-dynamic
+    languages: [php]
+    severity: ERROR
+    message: eval() runs a string built at runtime as code.
+    metadata: {category: security, cwe: "CWE-95"}
+    patterns:
+      - pattern: eval($X);
+      - pattern-not: eval("...");
+
+  # --- C / C++ ---------------------------------------------------------------
+  - id: c-gets
+    languages: [c, cpp]
+    severity: ERROR
+    message: gets() can't limit how much it reads and overflows its buffer on long input; use fgets().
+    metadata: {category: security, cwe: "CWE-242"}
+    pattern: gets($BUF)
+  - id: c-strcpy
+    languages: [c, cpp]
+    severity: WARNING
+    message: strcpy() doesn't check the destination size; use a bounded copy (snprintf, strlcpy).
+    metadata: {category: security, cwe: "CWE-120"}
+    pattern: strcpy($DST, $SRC)
+  - id: c-sprintf
+    languages: [c, cpp]
+    severity: WARNING
+    message: sprintf() doesn't check the destination size; use snprintf().
+    metadata: {category: security, cwe: "CWE-120"}
+    pattern: sprintf($DST, ...)

@@ -34,7 +34,7 @@ from typing import Callable, Optional
 
 from .. import config, languages
 from ..fingerprint import assign_fingerprints
-from ..languages import AuditContext, LanguageAdapter
+from ..languages import AuditContext, Step, universal
 from ..ollama_client import OllamaTimeout, chat, extract_content, llm_role
 from ..schemas import AuditReport, Category, Finding, Severity
 from ..tools import project, repo_hygiene, ui_checks
@@ -45,9 +45,16 @@ from ..tools import api_checks, quality, security  # noqa: F401  isort: skip
 
 EventCallback = Optional[Callable[[str, dict], None]]
 
-SOURCE_EXTENSIONS = {
-    ".py", ".php", ".js", ".ts", ".jsx", ".tsx", ".rb", ".go", ".java", ".html",
-}
+# Markup the LLM review reads besides every adapter's source files.
+MARKUP_EXTENSIONS = frozenset({".html"})
+
+
+def review_extensions() -> set[str]:
+    """What the per-file LLM review reads: every language adapter's source
+    extensions, plus HTML templates."""
+    return set(MARKUP_EXTENSIONS).union(*(a.source_extensions for a in languages.ADAPTERS))
+
+
 EXCLUDE_DIRS = {
     ".git", "node_modules", "vendor", "venv", ".venv", "__pycache__",
     ".pytest_cache", "dist", "build", "logs", ".idea", ".vscode",
@@ -157,7 +164,7 @@ def _discover_source_files(
     root = Path(repo_path)
     candidates: list[Path] = []
     # Only the project's own files: nothing git ignores (virtualenvs, caches).
-    for rel in project.project_files(repo_path, SOURCE_EXTENSIONS):
+    for rel in project.project_files(repo_path, review_extensions()):
         p = root / rel
         if rel in exclude:
             continue
@@ -322,7 +329,7 @@ def run_audit(repo_path: str, on_event: EventCallback = None, improvements: bool
 
     # --- 2. each detected language's own tools, mapped straight to Findings ---
     for adapter in detected:
-        _run_steps(adapter, ctx, collector)
+        _run_steps(adapter.audit_steps(repo_path), adapter.name, ctx, collector)
 
     _emit(on_event, "tool_start", {"tool": "ui-templates"})
     ui_issues = ui_checks.scan_templates(repo_path)
@@ -339,6 +346,9 @@ def run_audit(repo_path: str, on_event: EventCallback = None, improvements: bool
             resolution=_UI_RESOLUTIONS.get(issue["issue"], "Review and address per the finding above."),
         )
     _emit(on_event, "tool_done", {"tool": "ui-templates", "count": len(ui_issues)})
+
+    # --- 2b. the baseline every language gets: semgrep, osv-scanner, gitleaks ---
+    _run_steps(universal.steps(detected), None, ctx, collector)
 
     # --- 3. deep per-file LLM review - the only part that reads real code ---
     # Debug/test scripts are already reported for deletion above. Skipping
@@ -435,14 +445,15 @@ def run_audit(repo_path: str, on_event: EventCallback = None, improvements: bool
     )
 
 
-def _run_steps(adapter: LanguageAdapter, ctx: AuditContext, collector: _FindingCollector) -> None:
-    """Runs one language's audit steps in order: a step whose tool isn't
-    installed (or has nothing to check) is skipped with its reason; one
-    that ran is counted toward the language's coverage."""
-    for step in adapter.audit_steps(ctx.repo_path):
+def _run_steps(steps: list[Step], language: Optional[str], ctx: AuditContext, collector: _FindingCollector) -> None:
+    """Runs audit steps in order: a step whose tool isn't installed (or has
+    nothing to check) is skipped with its reason; one that ran counts toward
+    its language's coverage (universal steps, language None, record their
+    own coverage)."""
+    for step in steps:
         why_not = step.unavailable(ctx)
         if why_not:
-            ctx.skip(step.tool, why_not, adapter.name)
+            ctx.skip(step.tool, why_not, language)
             continue
         ctx.emit("tool_start", {"tool": step.tool})
         result = step.run(ctx)
@@ -452,9 +463,10 @@ def _run_steps(adapter: LanguageAdapter, ctx: AuditContext, collector: _FindingC
             collector.adopt(finding)
         ctx.emit("tool_done", {"tool": step.tool, **(result.done or {"count": len(result.findings)})})
         if result.ran:
-            ctx.mark_ran(adapter.name, step.capability, step.tool)
+            if language:
+                ctx.mark_ran(language, step.capability, step.tool)
         else:
-            ctx.skip(step.tool, result.skip_reason or "didn't run", adapter.name)
+            ctx.skip(step.tool, result.skip_reason or "didn't run", language)
 
 
 # A 7B reviewer often files a finding and then says, in the same breath,
