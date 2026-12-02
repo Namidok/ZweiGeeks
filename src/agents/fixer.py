@@ -15,22 +15,19 @@ placeholder checks, then an LLM verifier) before it touches disk.
 
 from __future__ import annotations
 
-import ast
 import difflib
 import json
-import os
 import re
-import shutil
-import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from .. import config
+from .. import config, languages
+from ..languages import php as php_lang
+from ..languages import python as python_lang
+from ..languages.base import STRING_LITERAL
 from ..ollama_client import OllamaTimeout, chat, extract_content, llm_role, was_truncated
 from ..schemas import Finding, FixAttempt
-from ..tools.project import project_python, tool_path
 
 EventCallback = Optional[Callable[[str, dict], None]]
 
@@ -107,59 +104,6 @@ def _match_formatting(original: str, new: str) -> str:
     return new
 
 
-def _php_lint_error(content: str) -> Optional[str]:
-    """`php -l` on content; None if it passes."""
-    result = subprocess.run(
-        ["php", "-l"], input=content, capture_output=True, text=True, timeout=30,
-    )
-    if result.returncode == 0:
-        return None
-    return (result.stdout + result.stderr).strip() or "php -l failed"
-
-
-def _tree_sitter_php_errors(content: str) -> Optional[int]:
-    """Count of syntax error nodes per tree-sitter's PHP grammar, or None if
-    tree-sitter isn't installed.
-    """
-    try:
-        import tree_sitter_php
-        from tree_sitter import Language, Parser
-    except ImportError:
-        return None
-    parser = Parser(Language(tree_sitter_php.language_php()))
-    count, stack = 0, [parser.parse(content.encode("utf-8")).root_node]
-    while stack:
-        node = stack.pop()
-        if node.is_error or node.is_missing:
-            count += 1
-        stack.extend(node.children)
-    return count
-
-
-def _php_syntax_regression(file_name: str, original: str, new_content: str) -> Optional[str]:
-    """Deterministic syntax gate for PHP rewrites: rejects a rewrite that
-    breaks syntax the original didn't. Uses `php -l` when PHP is installed,
-    otherwise tree-sitter's PHP grammar. None means OK (or can't check).
-    """
-    if not file_name.endswith(".php"):
-        return None
-    if shutil.which("php"):
-        try:
-            new_error = _php_lint_error(new_content)
-            if new_error and not _php_lint_error(original):
-                return f"`php -l` fails: {new_error}"
-        except (OSError, subprocess.SubprocessError):
-            pass
-        return None
-    new_errors = _tree_sitter_php_errors(new_content)
-    if new_errors is None:
-        return None
-    original_errors = _tree_sitter_php_errors(original) or 0
-    if new_errors > original_errors:
-        return f"PHP parser finds {new_errors} syntax error(s), the original had {original_errors}"
-    return None
-
-
 # Findings about leaking secrets/credentials/debug info. For these, a fix
 # that leaves the offending output in place is checked deterministically
 # rather than trusting the LLM verifier (which, on a 7B model, has approved
@@ -179,7 +123,6 @@ _SECRET_ACCESS = re.compile(
     rf"""|\b(?:getenv|env|constant)\s*\(\s*['"][^'"]*(?:{_SECRET_NAMES})[^'"]*['"]\s*\)""",
     re.IGNORECASE,
 )
-_STRING_LITERAL = re.compile(r"'(?:[^'\\]|\\.)*'" + r'|"(?:[^"\\]|\\.)*"')
 _OUTPUT_CALL = re.compile(
     r"\b(echo|print|printf|print_r|var_dump|var_export|die|exit)\b", re.IGNORECASE,
 )
@@ -190,7 +133,7 @@ def _reads_secret(line: str) -> bool:
     constant, array key, or getenv() argument - as opposed to merely naming
     one in message text ("Add OPENAI_API_KEY to the server...").
     """
-    code_only = _STRING_LITERAL.sub("''", line)
+    code_only = STRING_LITERAL.sub("''", line)
     return bool(_SECRET_NAME.search(code_only) or _SECRET_ACCESS.search(line))
 
 
@@ -404,96 +347,18 @@ _PLACEHOLDER = re.compile(r"YOUR_|_HERE\b|CHANGE_?ME|PLACEHOLDER|REPLACE_?ME", r
 _LITERAL_COMPARISON = re.compile(r"""(?:===?|!==?)\s*(['"])(.*?)\1|(['"])(.*?)\3\s*(?:===?|!==?)""")
 
 
-# Common PHP built-ins, used to recognise legitimate new calls when no `php`
-# binary is installed to ask for the exact list.
-_COMMON_PHP_BUILTINS = frozenset("""
-htmlspecialchars htmlentities html_entity_decode strip_tags nl2br filter_var filter_input
-hash_equals hash hash_hmac password_hash password_verify password_needs_rehash random_bytes
-random_int bin2hex hex2bin intval floatval boolval strval settype gettype is_int is_numeric
-is_string is_array is_bool is_null is_object is_callable ctype_digit ctype_alnum ctype_alpha
-trim ltrim rtrim strlen substr str_replace str_ireplace strpos stripos strrpos str_contains
-str_starts_with str_ends_with strtolower strtoupper ucfirst ucwords lcfirst sprintf printf
-vsprintf number_format explode implode str_split str_pad str_repeat wordwrap mb_strlen
-mb_substr mb_strtolower mb_strtoupper preg_match preg_match_all preg_replace preg_quote
-preg_split preg_replace_callback in_array array_key_exists array_keys array_values array_map
-array_filter array_merge array_slice array_search array_unique array_diff array_intersect
-array_push array_pop array_shift array_column array_combine array_fill array_flip
-array_reverse count sort ksort usort json_encode json_decode serialize unserialize
-urlencode urldecode rawurlencode rawurldecode http_build_query parse_url parse_str basename
-dirname pathinfo realpath file_exists is_file is_dir is_readable is_writable
-file_get_contents file_put_contents fopen fclose fwrite fread unlink mkdir
-error_log trigger_error header headers_sent http_response_code setcookie session_start
-session_regenerate_id session_destroy session_id session_status date time strtotime mktime
-microtime uniqid md5 sha1 crc32 base64_encode base64_decode openssl_random_pseudo_bytes
-addslashes stripslashes escapeshellarg escapeshellcmd mysqli_real_escape_string getenv
-putenv ini_get ini_set function_exists method_exists class_exists defined constant
-max min abs round floor ceil
-""".split())
-_PHP_CALL_KEYWORDS = frozenset("""
-if elseif while for foreach switch match array list isset empty unset echo print return
-function fn include include_once require require_once die exit new catch declare use and
-or not clone yield static self parent eval
-""".split())
-_FUNCTION_CALL = re.compile(r"(?<![\w$>:\\])([A-Za-z_]\w*)\s*\(")
-_php_internal_functions: Optional[frozenset[str]] = None
-
-
+# Language-specific helpers now live in src/languages/; these names stay for
+# callers (and tests) that reach them through the Fixer.
 def _php_builtins() -> frozenset[str]:
-    """Exact built-in function list from `php` when installed, else the
-    common-functions fallback. Cached per process.
-    """
-    global _php_internal_functions
-    if _php_internal_functions is None:
-        names = _COMMON_PHP_BUILTINS
-        if shutil.which("php"):
-            try:
-                out = subprocess.run(
-                    ["php", "-r", 'echo implode("\\n", get_defined_functions()["internal"]);'],
-                    capture_output=True, text=True, timeout=30,
-                ).stdout
-                if out.strip():
-                    names = frozenset(out.lower().split())
-            except (OSError, subprocess.SubprocessError):
-                pass
-        _php_internal_functions = names
-    return _php_internal_functions
-
-
-def _called_functions(code: str) -> set[str]:
-    names = set()
-    for line in code.split("\n"):
-        code_only = _STRING_LITERAL.sub("''", line)
-        for m in _FUNCTION_CALL.finditer(code_only):
-            if re.search(r"\bnew\s+$", code_only[: m.start()]):
-                continue  # `new Foo(` is a class, not a function
-            names.add(m.group(1).lower())
-    return names - _PHP_CALL_KEYWORDS
+    return php_lang.php_builtins()
 
 
 def _undefined_functions(repo_path: str, file_name: str, original: str, new_content: str) -> list[str]:
-    """New function calls an edit introduces that exist nowhere: not a PHP
-    built-in, not defined in the repo, and not already called anywhere in
-    it. Small models invent helpers (`validate_api_key(...)`) that make
-    every request fatal-error with "Call to undefined function".
-    """
-    if not file_name.endswith(".php"):
-        return []
-    candidates = _called_functions(new_content) - _called_functions(original) - _php_builtins()
-    if not candidates:
-        return []
-    known: set[str] = set()
-    for php_file in Path(repo_path).rglob("*.php"):
-        if ".git" in php_file.parts:
-            continue
-        try:
-            text = php_file.read_text(errors="ignore")
-        except OSError:
-            continue
-        if php_file == Path(repo_path) / file_name:
-            text = original  # judge against the file as it was, not the edit
-        known |= {n.lower() for n in re.findall(r"\bfunction\s+&?\s*(\w+)\s*\(", text)}
-        known |= _called_functions(text)
-    return sorted(candidates - known)
+    return php_lang.undefined_functions(repo_path, file_name, original, new_content, builtins=_php_builtins())
+
+
+def _import_check(repo_path: str, rel_path: Optional[str]) -> Optional[tuple[bool, str]]:
+    return python_lang.import_check(repo_path, rel_path)
 
 
 def _removed_lines(original: str, new_content: str) -> list[str]:
@@ -553,72 +418,6 @@ def _dropped_placeholder_check(original: str, new_content: str) -> Optional[str]
     return None
 
 
-def _python_syntax_regression(rel_path: Optional[str], original: str, new_content: str) -> Optional[str]:
-    """A Python file that parsed before must still parse after the edit."""
-    if not rel_path or not rel_path.endswith(".py"):
-        return None
-    try:
-        ast.parse(original)
-    except SyntaxError:
-        return None  # already broken; not this edit's doing
-    try:
-        ast.parse(new_content)
-    except SyntaxError as exc:
-        return f"line {exc.lineno}: {exc.msg}"
-    return None
-
-
-def _defined_names(source: str) -> set[str]:
-    names = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            names.add(node.name)
-    return names
-
-
-def _removed_definitions(rel_path: Optional[str], original: str, new_content: str) -> list[str]:
-    """Functions/classes the edit deleted. A targeted fix never needs to
-    remove one; when a model does, it's usually lost code past the edit."""
-    if not rel_path or not rel_path.endswith(".py"):
-        return []
-    try:
-        return sorted(_defined_names(original) - _defined_names(new_content))
-    except SyntaxError:
-        return []
-
-
-def _ruff_undefined_names(source: str, rel_path: str) -> Optional[list[str]]:
-    ruff = tool_path("ruff")
-    try:
-        proc = subprocess.run(
-            [ruff, "check", "--isolated", "--no-cache", "--select", "F821",
-             "--output-format", "json", "--stdin-filename", rel_path, "-"],
-            input=source, capture_output=True, text=True, timeout=30,
-        )
-        items = json.loads(proc.stdout or "[]")
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    names = []
-    for item in items:
-        m = re.search(r"`([^`]+)`", item.get("message", ""))
-        if m:
-            names.append(m.group(1))
-    return names
-
-
-def _new_undefined_names(rel_path: Optional[str], original: str, new_content: str) -> list[str]:
-    """Names the edit uses that exist nowhere (e.g. `sql.escape(...)` with no
-    `sql` imported). These parse and import fine and only crash when the
-    line runs, so the syntax and import checks can't see them."""
-    if not rel_path or not rel_path.endswith(".py"):
-        return []
-    before = _ruff_undefined_names(original, rel_path)
-    after = _ruff_undefined_names(new_content, rel_path)
-    if before is None or after is None:
-        return []
-    return sorted(set(after) - set(before))
-
-
 _DISMISS_MARKER = re.compile(r"^\s*NO_FIX_NEEDED\s*:?\s*(.*)$", re.IGNORECASE | re.MULTILINE)
 _DISMISS_PHRASES = re.compile(
     r"\bno (code )?changes? (are |is )?(needed|required|necessary)\b"
@@ -663,64 +462,6 @@ def _commented_out_code(original: str, new_content: str) -> list[str]:
         if code and not _COMMENT.match(line) and len(code) > 3 and code in new_comments:
             hits.append(code)
     return hits
-
-
-def _add_stdlib_imports(source: str, names: list[str]) -> Optional[str]:
-    """`source` with `import <name>` added for each name, if every name is a
-    standard-library module the code uses as a module (`os.getenv`); else
-    None. The import goes after the existing top-of-file imports."""
-    stdlib = getattr(sys, "stdlib_module_names", frozenset())
-    if not names or any(n not in stdlib or not re.search(rf"\b{re.escape(n)}\.\w", source) for n in names):
-        return None
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return None
-    insert_at = 0  # line index after which to insert
-    for node in tree.body:
-        is_docstring = (
-            node is tree.body[0] and isinstance(node, ast.Expr)
-            and isinstance(getattr(node, "value", None), ast.Constant) and isinstance(node.value.value, str)
-        )
-        if isinstance(node, (ast.Import, ast.ImportFrom)) or is_docstring:
-            insert_at = node.end_lineno
-        else:
-            break
-    lines = source.split("\n")
-    new = [f"import {n}" for n in sorted(names)]
-    return "\n".join(lines[:insert_at] + new + lines[insert_at:])
-
-
-def _module_name(rel_path: str) -> Optional[str]:
-    parts = list(Path(rel_path).with_suffix("").parts)
-    if parts and parts[-1] == "__init__":
-        parts = parts[:-1]
-    if not parts or not all(part.isidentifier() for part in parts):
-        return None
-    return ".".join(parts)
-
-
-def _import_check(repo_path: str, rel_path: Optional[str]) -> Optional[tuple[bool, str]]:
-    """Imports the module with the project's own interpreter (or ours, if
-    the repo has no virtualenv). Returns (ok, last error line), or None when
-    the check can't run for this file."""
-    if not config.FIXER_IMPORT_CHECK or not rel_path or not rel_path.endswith(".py"):
-        return None
-    name = _module_name(rel_path)
-    if not name:
-        return None
-    python = project_python(repo_path) or sys.executable
-    try:
-        proc = subprocess.run(
-            [python, "-c", f"import importlib; importlib.import_module({name!r})"],
-            cwd=repo_path, capture_output=True, text=True,
-            timeout=config.FIXER_IMPORT_TIMEOUT_SECONDS,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    lines = [line for line in proc.stderr.strip().splitlines() if line.strip()]
-    return proc.returncode == 0, (lines[-1] if lines else "")
 
 
 def _reject(on_event: EventCallback, finding: Finding, reason: str, notes: str, timed_out: bool = False) -> FixAttempt:
@@ -908,22 +649,20 @@ def _apply_fix(
     if new_content == original:
         return _reject(on_event, finding, "no_change", "Rejected: the edits don't change the file.")
 
-    syntax_error = _php_syntax_regression(finding.file, original, new_content)
-    if syntax_error:
-        return _reject(on_event, finding, "php_syntax_error", f"Rejected: edit breaks PHP syntax - {syntax_error}")
+    adapter = languages.for_file(finding.file)
 
-    py_syntax_error = _python_syntax_regression(finding.file, original_lf, new_lf)
-    if py_syntax_error:
+    syntax_error = adapter.syntax_gate(finding.file, original_lf, new_lf) if adapter else None
+    if syntax_error:
         return _reject(
-            on_event, finding, "python_syntax_error",
-            f"Rejected: edit breaks Python syntax - {py_syntax_error}",
+            on_event, finding, adapter.syntax_reason,
+            f"Rejected: edit breaks {adapter.display_name} syntax - {syntax_error}",
         )
 
-    removed = _removed_definitions(finding.file, original_lf, new_lf)
+    removed = adapter.symbols_gate(finding.file, original_lf, new_lf) if adapter else None
     if removed:
         return _reject(
             on_event, finding, "removed_definition",
-            f"Rejected: edit deletes existing code ({', '.join(removed)}) instead of fixing it.",
+            f"Rejected: edit deletes existing code ({removed}) instead of fixing it.",
         )
 
     commented = [] if _is_exposure_finding(finding) else _commented_out_code(original_lf, new_lf)
@@ -934,24 +673,19 @@ def _apply_fix(
             f"{commented[0][:80]!r}).",
         )
 
-    undefined_names = _new_undefined_names(finding.file, original_lf, new_lf)
     added_imports: list[str] = []
-    if undefined_names:
-        # Small models use `os.getenv(...)` and forget `import os`. If every
-        # missing name is a standard-library module used as one, add the
-        # import(s) and check again rather than throw the fix away.
-        repaired = _add_stdlib_imports(new_lf, undefined_names)
-        if repaired is not None and not _new_undefined_names(finding.file, original_lf, repaired):
-            added_imports = undefined_names
-            new_lf = repaired
+    if adapter:
+        names = adapter.names_gate(repo_path, finding.file, original_lf, new_lf)
+        if names.added:
+            added_imports = names.added
+            new_lf = names.content
             new_content = _match_formatting(original, new_lf)
-            undefined_names = []
-    if undefined_names:
-        return _reject(
-            on_event, finding, "undefined_name",
-            f"Rejected: edit uses name(s) that aren't defined or imported anywhere in the file: "
-            f"{', '.join(undefined_names)} - this would crash when the line runs.",
-        )
+        if names.undefined:
+            return _reject(
+                on_event, finding, "undefined_name",
+                f"Rejected: edit uses name(s) that aren't defined or imported anywhere in the file: "
+                f"{', '.join(names.undefined)} - this would crash when the line runs.",
+            )
 
     exposure = _exposure_still_present(finding, original, new_content)
     if exposure:
@@ -964,12 +698,12 @@ def _apply_fix(
     if regression:
         return _reject(on_event, finding, "breaks_behavior", f"Rejected: edit {regression}.")
 
-    undefined = _undefined_functions(repo_path, finding.file, original_lf, new_lf)
+    undefined = adapter.calls_gate(repo_path, finding.file, original_lf, new_lf) if adapter else []
     if undefined:
         return _reject(
             on_event, finding, "undefined_function",
-            f"Rejected: edit calls function(s) that don't exist anywhere in the repo or PHP: "
-            f"{', '.join(undefined)} - this would fatal-error at runtime.",
+            f"Rejected: edit calls function(s) that don't exist anywhere in the repo or "
+            f"{adapter.display_name}: {', '.join(undefined)} - this would fatal-error at runtime.",
         )
 
     _emit(on_event, "fix_verify_start", {"finding_id": finding.id})
@@ -989,22 +723,20 @@ def _apply_fix(
     if not ok:
         return _reject(on_event, finding, "not_verified", f"Rejected by verifier: {reason}")
 
-    # Does the module import today? Checked before writing, so a module that
-    # was already broken (or needs config we don't have) doesn't block fixes.
-    before = _import_check(repo_path, finding.file)
+    # Does the project build / the module import today? Checked before
+    # writing, so code that was already broken (or needs config we don't
+    # have) doesn't block fixes.
+    before = adapter.check_build(repo_path, finding.file) if adapter else None
     original_bytes = target.read_bytes()
 
     # newline="" so write_text doesn't translate the line endings we just restored.
     target.write_text(new_content, newline="")
 
     if before and before[0]:
-        after = _import_check(repo_path, finding.file)
+        after = adapter.check_build(repo_path, finding.file)
         if after and not after[0]:
             target.write_bytes(original_bytes)
-            return _reject(
-                on_event, finding, "breaks_import",
-                f"Rejected and rolled back: the module stopped importing after the edit ({after[1]}).",
-            )
+            return _reject(on_event, finding, adapter.build_reason, adapter.build_rejection(after[1]))
 
     _emit(on_event, "fix_applied", {"finding_id": finding.id, "file": finding.file})
     return FixAttempt(

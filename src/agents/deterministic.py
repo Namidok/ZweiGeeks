@@ -1,5 +1,9 @@
 """Fixes that need no model: they run before the LLM Fixer in every fix pass.
 
+Each language adapter (src/languages/) owns the deterministic fixers for its
+findings (Finding.autofix["tool"]); run() hands every adapter its own. The
+Python ones live in this module:
+
 - ruff's own *safe* fixes (`ruff check --fix`, which never applies the fixes
   ruff marks unsafe), only on files that already have ruff findings, with
   the project's own ruff configuration.
@@ -69,9 +73,14 @@ def run(
 ) -> list[tuple[Finding, FixAttempt]]:
     """Applies every deterministic fix it can. Returns (finding, attempt)
     pairs - applied or not - for the run log and the fix-attempt list."""
+    from .. import languages  # the adapters import this module; import late
+
     todo = pending(report, protected)
-    results = _bump_pins(repo_path, [f for f in todo if f.autofix.get("tool") == "pin"], on_event)
-    results += _ruff_fix(repo_path, [f for f in todo if f.autofix.get("tool") == "ruff"], on_event)
+    results: list[tuple[Finding, FixAttempt]] = []
+    for adapter in languages.ADAPTERS:
+        mine = [f for f in todo if f.autofix.get("tool") in adapter.autofix_tools]
+        if mine:
+            results += adapter.deterministic_fixes(repo_path, mine, on_event)
     for finding, attempt in results:
         if attempt.patch_applied:
             finding.fixed = True
@@ -109,7 +118,7 @@ def _lowest_fix(findings: list[Finding], current: str) -> Optional[str]:
     return str(max(needed)) if needed else None
 
 
-def _bump_pins(repo_path: str, findings: list[Finding], on_event: EventCallback) -> list[tuple[Finding, FixAttempt]]:
+def bump_pins(repo_path: str, findings: list[Finding], on_event: EventCallback) -> list[tuple[Finding, FixAttempt]]:
     if not findings:
         return []
     path = Path(repo_path) / REQUIREMENTS
@@ -196,7 +205,7 @@ def _ruff_keys(repo_path: str, diagnostics: list[dict]) -> set[tuple]:
     return keys
 
 
-def _ruff_fix(repo_path: str, findings: list[Finding], on_event: EventCallback) -> list[tuple[Finding, FixAttempt]]:
+def ruff_fix(repo_path: str, findings: list[Finding], on_event: EventCallback) -> list[tuple[Finding, FixAttempt]]:
     if not findings:
         return []
     started = time.monotonic()

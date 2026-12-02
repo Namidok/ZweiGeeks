@@ -11,10 +11,12 @@ v2 does three kinds of work, in order of how much we trust them:
    git ls-files + .gitignore cross-referencing + include/require resolution.
    These are facts, not opinions, and they catch the highest-severity stuff
    (secrets committed to git, an app that can't even boot).
-2. Language-specific static tools (bandit/ruff/pytest/api-routes), only run
-   when stack_detect says the language is actually present. Their output is
-   mapped straight into Finding objects - no LLM synthesis step, so there's
-   nothing for the model to hallucinate or mangle.
+2. Language-specific static tools, from the language adapters in
+   src/languages/ (bandit/ruff/pytest/api-routes for Python, ...), only run
+   for languages actually present in the repo. Their output is mapped
+   straight into Finding objects - no LLM synthesis step, so there's nothing
+   for the model to hallucinate or mangle. A tool that isn't installed is
+   skipped with a reason, never reported as "0 findings".
 3. A real per-file LLM review: walk actual source files and ask the model
    to read and reason about each one, the way a human reviewer would. This
    is the only part that needs the LLM, and it's the only part capable of
@@ -30,12 +32,16 @@ import re
 from pathlib import Path
 from typing import Callable, Optional
 
-from .. import config
+from .. import config, languages
 from ..fingerprint import assign_fingerprints
+from ..languages import AuditContext, LanguageAdapter
 from ..ollama_client import OllamaTimeout, chat, extract_content, llm_role
 from ..schemas import AuditReport, Category, Finding, Severity
-from ..tools import api_checks, project, quality, repo_hygiene, security, stack_detect, ui_checks
-from . import deterministic
+from ..tools import project, repo_hygiene, ui_checks
+
+# The language adapters call these modules; tests patch them through the
+# auditor (auditor.security.run_bandit, ...), which patches the module itself.
+from ..tools import api_checks, quality, security  # noqa: F401  isort: skip
 
 EventCallback = Optional[Callable[[str, dict], None]]
 
@@ -81,18 +87,6 @@ this codebase going forward. One sentence each.
 
 Output ONLY a JSON array of strings, nothing else: ["suggestion one", "suggestion two"]
 """
-
-# Canned resolutions for findings that don't come from the per-file LLM review
-# (which supplies its own). Keeps these reliable and free.
-_BANDIT_RESOLUTIONS = {
-    "hardcoded_password_string": "Move the secret into an environment variable or secrets manager; never hardcode credentials in source.",
-    "hardcoded_sql_expressions": "Use parameterized queries / prepared statements instead of building SQL with string formatting.",
-    "subprocess_popen_with_shell_equals_true": "Avoid shell=True; pass the command as a list of arguments instead.",
-    "request_with_no_cert_validation": "Remove verify=False and let TLS certificates be validated normally.",
-}
-
-# bandit rates hard-coded passwords LOW; for a real repo they aren't.
-_SECRET_RULES = {"b105", "b106", "b107"}
 
 _SEVERITY_PREFIX = {
     Category.SECURITY: "SEC",
@@ -148,6 +142,13 @@ class _FindingCollector:
                 autofix=autofix,
             )
         )
+
+    def adopt(self, finding: Finding) -> None:
+        """Numbers a finding an adapter built (see languages.new_finding)."""
+        prefix = _SEVERITY_PREFIX[finding.category]
+        self._counters[prefix] = self._counters.get(prefix, 0) + 1
+        finding.id = f"{prefix}-{self._counters[prefix]:03d}"
+        self.findings.append(finding)
 
 
 def _discover_source_files(
@@ -266,10 +267,11 @@ def _store_review(file_path: Path, repo_root: Path, model: str, items: list[dict
 def run_audit(repo_path: str, on_event: EventCallback = None, improvements: bool = True) -> AuditReport:
     """`improvements=False` skips the summarising model call (re-audits in
     the fix loop reuse the first audit's suggestions)."""
-    raw_outputs: dict[str, str] = {}
     collector = _FindingCollector()
+    ctx = AuditContext(repo_path, on_event)
 
-    stack = stack_detect.detect_stack(repo_path)
+    detected = languages.detect(repo_path)
+    stack = [a.name for a in detected]
     _emit(on_event, "stack_detected", {"stack": sorted(stack)})
 
     # --- 1. deterministic repo hygiene (no LLM) ---
@@ -310,172 +312,17 @@ def run_audit(repo_path: str, on_event: EventCallback = None, improvements: bool
                 "auth check - don't patch around what it prints."
             ),
         )
-    if "php" in stack:
-        broken = repo_hygiene.find_broken_php_includes(repo_path)
-        for h in broken:
-            collector.add(
-                Category.QUALITY, Severity.CRITICAL, h["detail"],
-                file=h["file"], line=h.get("line"), source_tool="repo-hygiene",
-                title="Broken require/include target",
-                resolution=(
-                    "Commit the missing file/directory, or fix the require/include path "
-                    "if it was renamed or moved. Until then every request that reaches "
-                    "this line fatal-errors."
-                ),
-            )
+    for adapter in detected:
+        for finding in adapter.hygiene_checks(repo_path):
+            collector.adopt(finding)
     _emit(
         on_event, "tool_done",
         {"tool": "repo-hygiene", "count": len(secret_hits) + len(stray_hits) + len(debug_hits)},
     )
 
-    # --- 2. language-specific static tools, mapped straight to Findings ---
-    if "python" in stack:
-        _emit(on_event, "tool_start", {"tool": "bandit"})
-        bandit_issues, bandit_raw = security.run_bandit(repo_path)
-        raw_outputs["bandit"] = bandit_raw
-        sev_map = {"HIGH": Severity.HIGH, "MEDIUM": Severity.MEDIUM, "LOW": Severity.LOW}
-        for issue in bandit_issues:
-            test_id = (issue.get("test_id") or "").lower()
-            test_name_key = (issue.get("test_name") or "").lower()
-            resolution = (
-                _BANDIT_RESOLUTIONS.get(test_name_key)
-                or _BANDIT_RESOLUTIONS.get(test_id)
-                or f"Review and remediate per Bandit's guidance for {issue.get('test_id', 'this check')}."
-            )
-            severity = sev_map.get(issue.get("issue_severity", "LOW"), Severity.LOW)
-            if test_id in _SECRET_RULES and severity == Severity.LOW:
-                severity = Severity.MEDIUM  # a committed credential is never "low"
-            collector.add(
-                Category.SECURITY,
-                severity,
-                issue.get("issue_text", ""),
-                file=issue.get("filename"), line=issue.get("line_number"),
-                source_tool="bandit", title=issue.get("test_name", "Bandit finding"),
-                rule=issue.get("test_id"),
-                resolution=resolution,
-            )
-        # Files bandit failed to scan must not read as "0 issues": bandit
-        # 1.7.x crashes on every file under Python 3.14 and still exits 0.
-        try:
-            bandit_errors = json.loads(bandit_raw).get("errors") or []
-        except (ValueError, AttributeError):
-            bandit_errors = []
-        if bandit_errors:
-            collector.add(
-                Category.SECURITY, Severity.MEDIUM,
-                f"bandit failed to scan {len(bandit_errors)} file(s), so their security "
-                f"issues are unknown: " + ", ".join(e.get("filename", "?") for e in bandit_errors[:5]),
-                source_tool="bandit", title="bandit couldn't scan some files", rule="scan-error",
-                resolution="Upgrade bandit (1.9+ supports Python 3.14) and re-run the audit.",
-            )
-        _emit(
-            on_event, "tool_done",
-            {"tool": "bandit", "count": len(bandit_issues), "errors": len(bandit_errors)},
-        )
-
-        _emit(on_event, "tool_start", {"tool": "pip-audit"})
-        pip_audit_deps, pip_audit_raw = security.run_pip_audit(repo_path)
-        raw_outputs["pip-audit"] = pip_audit_raw
-        pip_audit_count = 0
-        try:
-            requirements = (Path(repo_path) / deterministic.REQUIREMENTS).read_text()
-        except OSError:
-            requirements = ""
-        for dep in pip_audit_deps:
-            pin = deterministic.find_pin(requirements, dep.get("name", "")) if dep.get("name") else None
-            for vuln in dep.get("vulns") or []:
-                pip_audit_count += 1
-                fix_versions = vuln.get("fix_versions") or []
-                resolution = (
-                    f"Upgrade {dep.get('name', 'this package')} to "
-                    f"{' or '.join(fix_versions)} or later."
-                    if fix_versions
-                    else (
-                        f"Review advisory {vuln.get('id', '')} for "
-                        f"{dep.get('name', 'this package')}; no fixed version is "
-                        f"published yet."
-                    )
-                )
-                collector.add(
-                    Category.SECURITY,
-                    Severity.HIGH,
-                    vuln.get("description")
-                    or f"Known vulnerability {vuln.get('id', '')} in "
-                    f"{dep.get('name', '')} {dep.get('version', '')}.",
-                    source_tool="pip-audit",
-                    rule=f"{dep.get('name', '')}:{vuln.get('id', '')}",
-                    file=deterministic.REQUIREMENTS if requirements else None,
-                    line=pin[0] if pin else None,
-                    # A version bump (or an added minimum for a sub-dependency)
-                    # fixes it without the LLM (see agents/deterministic.py).
-                    autofix={
-                        "tool": "pin", "package": dep.get("name"), "version": dep.get("version"),
-                        "fix_versions": fix_versions,
-                    } if requirements and fix_versions else None,
-                    title=f"{dep.get('name', 'dependency')} {dep.get('version', '')}: "
-                    f"{vuln.get('id', 'vulnerability')}",
-                    resolution=resolution,
-                )
-        _emit(on_event, "tool_done", {"tool": "pip-audit", "count": pip_audit_count})
-
-        _emit(on_event, "tool_start", {"tool": "ruff"})
-        ruff_issues, ruff_raw = quality.run_ruff(repo_path)
-        raw_outputs["ruff"] = ruff_raw
-        for issue in ruff_issues:
-            collector.add(
-                Category.QUALITY, Severity.LOW, issue.get("message", ""),
-                file=issue.get("filename"),
-                line=(issue.get("location") or {}).get("row"),
-                source_tool="ruff", title=issue.get("code", "Ruff finding"),
-                rule=issue.get("code"),
-                # ruff --fix applies only fixes it marks safe.
-                autofix={"tool": "ruff"} if (issue.get("fix") or {}).get("applicability") == "safe" else None,
-                resolution=(
-                    f"Run `ruff check --fix` to auto-fix where possible, or address "
-                    f"rule {issue.get('code', '')} manually."
-                ),
-            )
-        _emit(on_event, "tool_done", {"tool": "ruff", "count": len(ruff_issues)})
-
-        _emit(on_event, "tool_start", {"tool": "pytest"})
-        test_summary, test_raw = quality.run_tests_with_coverage(repo_path)
-        raw_outputs["pytest"] = test_raw
-        # None means the suite couldn't be run (e.g. no pytest in the
-        # project's environment) - that's not evidence of failing tests.
-        if test_summary.get("passed") is False:
-            collector.add(
-                Category.TESTING, Severity.MEDIUM,
-                "The existing test suite did not pass (or no tests were collected).",
-                source_tool="pytest", title="Test suite not passing",
-                resolution=(
-                    "Install the repo's own dependencies and re-run pytest inside the "
-                    "correct environment; add tests if none exist yet."
-                ),
-            )
-        _emit(
-            on_event, "tool_done",
-            {"tool": "pytest", "passed": test_summary.get("passed"), "skipped": test_summary.get("skipped")},
-        )
-
-        _emit(on_event, "tool_start", {"tool": "api-routes"})
-        api_issues = api_checks.scan_routes(repo_path)
-        for issue in api_issues:
-            if issue["issue"] == "mutating_route_no_validation":
-                resolution = "Add a request body validation model (e.g. a Pydantic model) to this route."
-            else:
-                resolution = "Add an auth/dependency check (e.g. Depends(get_current_user)) before this route mutates state."
-            collector.add(
-                Category.API, Severity.MEDIUM, issue["detail"],
-                file=issue["file"], line=issue.get("line"),
-                source_tool="api-routes", title=issue["issue"], rule=issue["issue"],
-                resolution=resolution,
-            )
-        _emit(on_event, "tool_done", {"tool": "api-routes", "count": len(api_issues)})
-    else:
-        _emit(
-            on_event, "tool_skip",
-            {"tools": ["bandit", "pip-audit", "ruff", "pytest", "api-routes"], "reason": "no Python stack detected"},
-        )
+    # --- 2. each detected language's own tools, mapped straight to Findings ---
+    for adapter in detected:
+        _run_steps(adapter, ctx, collector)
 
     _emit(on_event, "tool_start", {"tool": "ui-templates"})
     ui_issues = ui_checks.scan_templates(repo_path)
@@ -579,13 +426,35 @@ def run_audit(repo_path: str, on_event: EventCallback = None, improvements: bool
     assign_fingerprints(collector.findings, repo_path)
     return AuditReport(
         findings=collector.findings,
-        raw_tool_output=raw_outputs,
+        raw_tool_output=ctx.raw_outputs,
         improvements=suggestions,
         review_cache_hits=cache_hits,
         speculative_dropped=speculative,
         audit_incomplete=incomplete_reason is not None,
         incomplete_reason=incomplete_reason,
     )
+
+
+def _run_steps(adapter: LanguageAdapter, ctx: AuditContext, collector: _FindingCollector) -> None:
+    """Runs one language's audit steps in order: a step whose tool isn't
+    installed (or has nothing to check) is skipped with its reason; one
+    that ran is counted toward the language's coverage."""
+    for step in adapter.audit_steps(ctx.repo_path):
+        why_not = step.unavailable(ctx)
+        if why_not:
+            ctx.skip(step.tool, why_not, adapter.name)
+            continue
+        ctx.emit("tool_start", {"tool": step.tool})
+        result = step.run(ctx)
+        if result.raw is not None:
+            ctx.raw_outputs[step.tool] = result.raw
+        for finding in result.findings:
+            collector.adopt(finding)
+        ctx.emit("tool_done", {"tool": step.tool, **(result.done or {"count": len(result.findings)})})
+        if result.ran:
+            ctx.mark_ran(adapter.name, step.capability, step.tool)
+        else:
+            ctx.skip(step.tool, result.skip_reason or "didn't run", adapter.name)
 
 
 # A 7B reviewer often files a finding and then says, in the same breath,
