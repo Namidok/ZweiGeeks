@@ -9,10 +9,8 @@ tree. Tests: `ctest` when the CMake project declares tests.
 
 from __future__ import annotations
 
-import hashlib
 import shlex
 import subprocess
-import tempfile
 import xml.etree.ElementTree as ET  # nosec B405 - parses cppcheck's own report, written just now
 from pathlib import Path
 from typing import Optional
@@ -77,8 +75,7 @@ def _cppcheck(ctx: AuditContext) -> StepResult:
 
 
 def _build_dir(repo_path: str) -> str:
-    key = hashlib.sha1(str(Path(repo_path).resolve()).encode(), usedforsecurity=False).hexdigest()[:12]
-    return str(Path(tempfile.gettempdir()) / "zweigeeks-cmake" / key)
+    return external.private_dir("cmake", repo_path)
 
 
 def _cmake(repo_path: str) -> Optional[str]:

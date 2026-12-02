@@ -301,3 +301,66 @@ def test_eslint_on_the_host_counts_as_running_repo_code(git_repo, monkeypatch):
     fake_tools(monkeypatch, {"eslint": proc("[]")})
     report = auditor.run_audit(str(git_repo))
     assert any("ran on the host" in w for w in report.warnings)
+
+
+# --- build output directories and tsc (security review follow-ups) --------------------------
+
+
+def test_build_dirs_are_private_to_the_user(tmp_path):
+    import os
+    import stat
+
+    from src.tools import external
+
+    path = external.private_dir("cargo", str(tmp_path / "repo"))
+    info = os.stat(path)
+    assert stat.S_IMODE(info.st_mode) == 0o700 and info.st_uid == os.getuid()
+    assert external.private_dir("cargo", str(tmp_path / "repo")) == path  # reused: incremental builds
+
+
+def test_a_build_dir_others_can_write_is_never_reused(tmp_path, monkeypatch):
+    import os
+
+    from src.tools import external
+
+    monkeypatch.setenv("ZWEIGEEKS_CACHE_DIR", str(tmp_path / "cache"))
+    planted = external.private_dir("cmake", str(tmp_path / "repo"))
+    os.chmod(planted, 0o777)
+    fresh = external.private_dir("cmake", str(tmp_path / "repo"))
+    assert fresh != planted and "zweigeeks-cmake-" in fresh
+
+
+def test_a_symlinked_build_dir_is_never_reused(tmp_path, monkeypatch):
+    from src.tools import external
+
+    monkeypatch.setenv("ZWEIGEEKS_CACHE_DIR", str(tmp_path / "cache"))
+    first = external.private_dir("cargo", str(tmp_path / "repo"))
+    (tmp_path / "elsewhere").mkdir(mode=0o700)
+    import os
+    import shutil
+
+    shutil.rmtree(first)
+    os.symlink(tmp_path / "elsewhere", first)
+    assert external.private_dir("cargo", str(tmp_path / "repo")) != first
+
+
+def test_tsc_runs_through_the_sandbox(git_repo, monkeypatch):
+    from src.languages import AuditContext
+
+    monkeypatch.setattr(config, "SANDBOX", True)
+    write(git_repo, "tsconfig.json", "{}")
+    calls = fake_tools(monkeypatch, {"docker": proc(""), "tsc": proc("")})
+    step = next(s for s in by_name("node").audit_steps(str(git_repo)) if s.tool == "tsc")
+    step.run(AuditContext(str(git_repo)))
+    assert calls[-1][1] == "run" and "--noEmit" in calls[-1]
+
+
+def test_cache_dirs_map_into_the_container(tmp_path, monkeypatch):
+    from src.tools import external
+
+    monkeypatch.setenv("ZWEIGEEKS_CACHE_DIR", str(tmp_path / "cache"))
+    fake_tools(monkeypatch, {"docker": proc()})
+    target = external.private_dir("cargo", str(tmp_path / "repo"))
+    cmd = sandbox._container_cmd(["cargo", "check"], str(tmp_path / "repo"), "rust",
+                                 {"CARGO_TARGET_DIR": target}, str(tmp_path / "s"))
+    assert any(a.startswith("CARGO_TARGET_DIR=/tmp/zg-") for a in cmd)

@@ -455,8 +455,9 @@ def run_audit(repo_path: str, on_event: EventCallback = None, improvements: bool
 
 # Static steps that execute code the repo controls: build scripts and
 # plugins (javac via Maven/Gradle, dotnet build, cargo's build.rs and proc
-# macros), ESLint's config file, RuboCop plugins.
-_REPO_CODE_STEPS = {"javac", "dotnet build", "clippy", "eslint", "rubocop"}
+# macros), ESLint's config file, RuboCop plugins, and ESLint and tsc
+# themselves when they come from the repo's node_modules/.bin.
+_REPO_CODE_STEPS = {"javac", "dotnet build", "clippy", "eslint", "tsc", "rubocop"}
 
 
 def _ran_repo_code(ctx: AuditContext) -> bool:

@@ -137,9 +137,12 @@ def _tsc_cmd(repo_path: str) -> list[str]:
 
 def _tsc(ctx: AuditContext) -> StepResult:
     try:
-        proc = external.run(_tsc_cmd(ctx.repo_path), cwd=ctx.repo_path, timeout=600)
+        # tsc may come from the repo's own node_modules/.bin: the repo's code.
+        proc = sandbox.run_repo_code(_tsc_cmd(ctx.repo_path), ctx.repo_path, language="node", timeout=600)
     except (OSError, subprocess.SubprocessError) as exc:
         return StepResult(ran=False, skip_reason=f"tsc didn't run: {exc}")
+    if sandbox.could_not_start(proc):
+        return StepResult(ran=False, skip_reason=f"tsc couldn't start (exit {proc.returncode})")
     output = proc.stdout + proc.stderr
     found = tsc_findings(output, ctx.repo_path)
     if proc.returncode != 0 and not found:

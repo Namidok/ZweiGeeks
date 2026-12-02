@@ -8,10 +8,8 @@ scratch target directory, never into the repo.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -24,9 +22,9 @@ _HOW = "https://rustup.rs"
 
 
 def target_env(repo_path: str) -> dict:
-    """CARGO_TARGET_DIR outside the repo (kept between runs, so checks are incremental)."""
-    key = hashlib.sha1(str(Path(repo_path).resolve()).encode(), usedforsecurity=False).hexdigest()[:12]
-    return {"CARGO_TARGET_DIR": str(Path(tempfile.gettempdir()) / "zweigeeks-cargo" / key)}
+    """CARGO_TARGET_DIR outside the repo, private to this user (kept between
+    runs, so checks are incremental)."""
+    return {"CARGO_TARGET_DIR": external.private_dir("cargo", repo_path)}
 
 
 def clippy_findings(output: str, repo_path: str) -> list[Finding]:

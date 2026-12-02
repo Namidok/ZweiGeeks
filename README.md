@@ -449,6 +449,7 @@ ZweiGeeks runs from.
 | `ZWEIGEEKS_SANDBOX` | `0` | `1` = run the repo's tests and builds in Docker (no network, read-only repo) |
 | `ZWEIGEEKS_SANDBOX_IMAGE_<LANGUAGE>` | official images | The image for that language (`PYTHON`, `NODE`, `GO`, `RUST`, `JAVA`, `RUBY`, `CPP`, `CSHARP`) |
 | `ZWEIGEEKS_SANDBOX_MEMORY` / `_CPUS` | `4g` / `2` | The container's limits |
+| `ZWEIGEEKS_CACHE_DIR` | `~/.cache/zweigeeks` | Cargo and CMake build output, kept between runs, private to your user |
 | **Your files** | | |
 | `ZWEIGEEKS_ISOLATE` | `0` | `1` = work in a private git worktree and apply the result at the end |
 | `ZWEIGEEKS_PROTECT_DIRTY` | `0` | `1` = never edit files you have uncommitted changes in |
@@ -666,8 +667,9 @@ benchmark numbers. Upgrade them deliberately and re-run the benchmark.
   after each edit is slow on big projects; `FIXER_TEST_GATE=0` and
   `FIXER_IMPORT_CHECK=0` turn some of them off. Maven, Gradle and dotnet
   builds write their usual `target/`, `build/`, `bin/` and `obj/` folders
-  into the repo (Cargo, CMake and Go build output goes to a scratch
-  directory).
+  into the repo (Cargo and CMake build output goes to a per-user cache
+  directory, `~/.cache/zweigeeks` or `ZWEIGEEKS_CACHE_DIR`, created private
+  to you; Go's to a temporary one).
 - **Without the sandbox, the repo's code runs as you.** Tests, builds,
   import checks and linters that load repo code run on the host unless
   `ZWEIGEEKS_SANDBOX=1` with Docker; the report says so. The sandbox needs an

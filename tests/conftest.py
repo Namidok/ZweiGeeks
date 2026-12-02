@@ -24,13 +24,14 @@ class _NoRealOllama:
 
 
 @pytest.fixture(autouse=True)
-def _isolate_from_ollama(monkeypatch):
+def _isolate_from_ollama(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(ollama_client.ollama, "Client", _NoRealOllama)
     monkeypatch.setattr(config, "OLLAMA_AUTO_RESTART_ON_TIMEOUT", False)
     # Off unless a test opts in (it runs the audited repo's suite after
     # every edit); the sandbox likewise, and its Docker probe is forgotten.
     monkeypatch.setattr(config, "FIXER_TEST_GATE", False)
     monkeypatch.setattr(config, "SANDBOX", False)
+    monkeypatch.setenv("ZWEIGEEKS_CACHE_DIR", str(tmp_path_factory.mktemp("cache")))
     sandbox.reset()
     test_gate.forget()
 

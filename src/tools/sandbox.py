@@ -89,7 +89,7 @@ def _container_cmd(
     cmd: list[str], repo_path: str, language: str, env: Optional[dict], scratch: str, name: str = "zweigeeks-sandbox",
 ) -> list[str]:
     repo = str(Path(repo_path).resolve())
-    host_tmp = str(Path(tempfile.gettempdir()).resolve())
+    scratch_roots = [str(Path(tempfile.gettempdir()).resolve()), str(external.cache_root().resolve())]
     made: list[str] = []
 
     def inside(arg: str) -> str:
@@ -98,7 +98,7 @@ def _container_cmd(
             return "/work"
         if resolved.startswith(repo + os.sep):
             return "/work/" + resolved[len(repo) + 1:]
-        if os.path.isabs(arg) and resolved.startswith(host_tmp + os.sep):
+        if os.path.isabs(arg) and any(resolved.startswith(root + os.sep) for root in scratch_roots):
             # A scratch path of ours (build output dir): a fresh one inside.
             mapped = "/tmp/zg-" + hashlib.sha1(resolved.encode(), usedforsecurity=False).hexdigest()[:10]
             made.append(mapped)

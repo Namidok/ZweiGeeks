@@ -9,9 +9,12 @@ any call it didn't mock fails loudly (tests/conftest.py).
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
+import stat
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -46,6 +49,34 @@ def as_paths(files: list[str]) -> list[str]:
     called `--config=x` in the audited repo must stay a file, not become a
     flag, so relative names get a `./` prefix."""
     return [f if f.startswith(("/", "./")) else f"./{f}" for f in files]
+
+
+def cache_root() -> Path:
+    """Where build output that's worth keeping between runs goes (cargo's
+    target dir, CMake build trees): ZWEIGEEKS_CACHE_DIR, else the user's cache."""
+    if os.environ.get("ZWEIGEEKS_CACHE_DIR"):
+        return Path(os.environ["ZWEIGEEKS_CACHE_DIR"])
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "zweigeeks"
+
+
+def private_dir(kind: str, repo_path: str) -> str:
+    """A build directory for this repo that only the current user can write:
+    created 0700, and reused only if it's a real directory (not a symlink)
+    owned by this user and writable by nobody else. Otherwise a fresh private
+    temp dir - never a shared, predictable path another user could plant."""
+    key = hashlib.sha1(str(Path(repo_path).resolve()).encode(), usedforsecurity=False).hexdigest()[:12]
+    path = cache_root() / kind / key
+    try:
+        for d in (cache_root(), cache_root() / kind, path):
+            d.mkdir(mode=0o700, exist_ok=True)
+            info = os.lstat(d)
+            if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o022:
+                raise PermissionError(f"{d} is not a private directory")
+            if hasattr(os, "getuid") and info.st_uid != os.getuid():
+                raise PermissionError(f"{d} belongs to another user")
+        return str(path)
+    except OSError:
+        return tempfile.mkdtemp(prefix=f"zweigeeks-{kind}-")
 
 
 def first_line(text: Optional[str], limit: int = 200) -> str:
