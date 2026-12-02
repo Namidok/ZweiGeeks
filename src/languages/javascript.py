@@ -100,7 +100,7 @@ def _run_eslint(repo_path: str, files: list[str], fix: bool = False) -> tuple[Op
     try:
         # ESLint executes the repo's eslint.config.js: that's the repo's code.
         proc = sandbox.run_repo_code([*cmd, *external.as_paths(files)], repo_path, language="node", timeout=600,
-                                     write_back=files if fix else None)
+                                     write_back=files if fix else None, write_back_suffixes=frozenset(LINT_EXTENSIONS))
     except (OSError, subprocess.SubprocessError) as exc:
         return None, f"eslint didn't run: {exc}"
     if sandbox.could_not_start(proc):
@@ -200,7 +200,12 @@ class JavaScriptAdapter(LanguageAdapter):
     def deterministic_fixes(self, repo_path, findings, on_event=None) -> list[tuple[Finding, FixAttempt]]:
         from ..agents.deterministic import settle, skipped
 
-        files = sorted({f.file for f in findings if f.file})
+        # Only the project's own source files: finding paths come from tool
+        # output, which the repo's ESLint config can influence.
+        lintable = set(_lint_files(repo_path))
+        files = sorted({f.file for f in findings if f.file in lintable})
+        if not files:
+            return [(f, skipped(f, "not_a_source_file", "not one of the project's JS/TS files")) for f in findings]
         data, why = _run_eslint(repo_path, files, fix=True)
         if data is None:
             return [(f, skipped(f, "eslint_failed", why)) for f in findings]

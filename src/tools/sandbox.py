@@ -133,22 +133,24 @@ def _container_cmd(
 
 def run_repo_code(
     cmd: list[str], repo_path: str, *, language: str, timeout: float, env: Optional[dict] = None,
-    write_back: Optional[list[str]] = None,
+    write_back: Optional[list[str]] = None, write_back_suffixes: frozenset = frozenset(),
 ) -> subprocess.CompletedProcess:
     """Runs one of the repo's commands (tests, build, import check): in a
     container when the sandbox is active, else in the repo on the host.
     Raises FileNotFoundError / subprocess.TimeoutExpired like subprocess.run.
 
-    `write_back`: repo-relative files the command is meant to change (a
-    linter's own fixer). In the container they're edited in a throwaway copy,
-    so those - and only those - are copied back into the repo afterwards."""
+    `write_back`: repo-relative source files the command is meant to change
+    (a linter's own fixer). In the container they're edited in a throwaway
+    copy, so those are copied back afterwards - but only the ones that pass
+    safe_to_write_back(): the list comes from findings, and in the sandbox
+    those come from tools running the repo's own code."""
     if not active():
         return external.run(cmd, cwd=repo_path, timeout=timeout, env=env)
     scratch = tempfile.mkdtemp(prefix="zweigeeks-sandbox-")
     name = f"zweigeeks-{uuid.uuid4().hex[:12]}"
     try:
         proc = external.run(_container_cmd(cmd, repo_path, language, env, scratch, name), timeout=timeout)
-        _copy_back(scratch, repo_path, write_back or [])
+        _copy_back(scratch, repo_path, write_back or [], write_back_suffixes)
         return _host_paths(proc, repo_path)
     except subprocess.TimeoutExpired:
         # Killing `docker run` doesn't stop the container: remove it by name.
@@ -161,11 +163,32 @@ def run_repo_code(
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def _copy_back(scratch: str, repo_path: str, files: list[str]) -> None:
-    """Copies the named files from the container's copy back into the repo:
-    regular files inside the scratch dir only, never a symlink."""
+def safe_to_write_back(repo_path: str, rel: str, suffixes: frozenset, project: set) -> bool:
+    """May the container's version of `rel` replace the repo's? Only an
+    existing source file of the project (as git lists it: never .git/ or an
+    ignored file), with one of the linter's extensions, with no dot-directory
+    or dotfile in its path (no hooks, no config), and not a symlink."""
+    path = Path(rel)
+    if path.is_absolute() or ".." in path.parts or any(part.startswith(".") for part in path.parts):
+        return False
+    if rel not in project or path.suffix.lower() not in suffixes:
+        return False
+    dest = Path(repo_path) / rel
+    return dest.is_file() and not dest.is_symlink()
+
+
+def _copy_back(scratch: str, repo_path: str, files: list[str], suffixes: frozenset) -> None:
+    """Copies the named files from the container's copy back into the repo,
+    if safe_to_write_back() allows it; never from a symlink in the copy."""
+    if not files:
+        return
+    from .project import project_files
+
+    project = set(project_files(repo_path))
     root, repo = Path(scratch).resolve(), Path(repo_path).resolve()
     for rel in files:
+        if not safe_to_write_back(repo_path, rel, suffixes, project):
+            continue
         src, dest = Path(scratch) / rel, repo / rel
         if src.is_symlink() or not src.is_file() or root not in src.resolve().parents:
             continue

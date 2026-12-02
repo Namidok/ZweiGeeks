@@ -53,7 +53,7 @@ def _run_rubocop(repo_path: str, files: list[str], fix: bool = False) -> tuple[O
     try:
         # .rubocop.yml can `require:` plugins from the repo: the repo's code.
         proc = sandbox.run_repo_code([*cmd, *external.as_paths(files)], repo_path, language="ruby", timeout=600,
-                                     write_back=files if fix else None)
+                                     write_back=files if fix else None, write_back_suffixes=frozenset({".rb"}))
     except (OSError, subprocess.SubprocessError) as exc:
         return None, f"rubocop didn't run: {exc}"
     # 0: no offenses, 1: offenses; 2: rubocop itself failed.
@@ -132,7 +132,11 @@ class RubyAdapter(LanguageAdapter):
     def deterministic_fixes(self, repo_path, findings, on_event=None) -> list[tuple[Finding, FixAttempt]]:
         from ..agents.deterministic import settle, skipped
 
-        files = sorted({f.file for f in findings if f.file})
+        # Only the project's own Ruby files: finding paths come from tool output.
+        rubies = set(project_files(repo_path, {".rb"}))
+        files = sorted({f.file for f in findings if f.file in rubies})
+        if not files:
+            return [(f, skipped(f, "not_a_source_file", "not one of the project's Ruby files")) for f in findings]
         # --autocorrect applies RuboCop's safe corrections only (never -A).
         data, why = _run_rubocop(repo_path, files, fix=True)
         if data is None:

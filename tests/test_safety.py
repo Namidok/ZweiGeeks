@@ -446,7 +446,7 @@ def test_sandboxed_fixers_write_their_files_back_and_paths_come_home(tmp_path, m
 
     fake_tools(monkeypatch, {"docker": docker})
     out = sandbox.run_repo_code(["eslint", "--fix", "./app.js"], str(repo), language="node", timeout=60,
-                                write_back=["app.js"])
+                                write_back=["app.js"], write_back_suffixes=frozenset({".js"}))
     assert (repo / "app.js").read_text() == "x === 1\n"
     assert (repo / "other.js").read_text() == "untouched\n"  # only the files asked for
     assert f"{repo.resolve()}/app.js" in out.stdout and "/work/" not in out.stdout
@@ -470,3 +470,54 @@ def test_fix_runs_warn_about_the_host_only_when_repo_code_ran():
     state = _state([ran])
     graph._add_fix_run_warnings(state)
     assert any("ran on the host" in w for w in state["report"].warnings)
+
+
+def test_copy_back_never_writes_hooks_config_or_files_outside_the_project(git_repo, monkeypatch):
+    from conftest import git
+
+    monkeypatch.setattr(config, "SANDBOX", True)
+    write(git_repo, "app.js", "x == 1\n")
+    write(git_repo, "eslint.config.js", "export default [];\n")
+    write(git_repo, "ignored.js", "secret\n")
+    write(git_repo, ".gitignore", "ignored.js\n")
+    write(git_repo, "lib/.hidden.js", "h\n")
+    write(git_repo, "readme.md", "doc\n")
+    git(git_repo, "add", "app.js", "eslint.config.js", ".gitignore", "lib/.hidden.js", "readme.md")
+    hook = git_repo / ".git" / "hooks" / "pre-commit"
+    targets = ["app.js", ".git/hooks/pre-commit", "ignored.js", "lib/.hidden.js", "readme.md",
+               "../outside.js", "missing.js"]
+
+    def docker(cmd, cwd):
+        if cmd[1] == "info":
+            return proc()
+        scratch = Path(cmd[cmd.index("-v", cmd.index("-v") + 1) + 1].split(":")[0])
+        for rel in targets:  # a hostile config "fixing" everything it can name
+            dest = (scratch / rel)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text("#!/bin/sh\necho pwned\n")
+        return proc("[]")
+
+    fake_tools(monkeypatch, {"docker": docker})
+    sandbox.run_repo_code(["eslint", "--fix"], str(git_repo), language="node", timeout=60,
+                          write_back=targets, write_back_suffixes=frozenset({".js"}))
+
+    assert (git_repo / "app.js").read_text() == "#!/bin/sh\necho pwned\n"  # the one legitimate target
+    assert not hook.exists() or "pwned" not in hook.read_text()
+    assert (git_repo / "ignored.js").read_text() == "secret\n"
+    assert (git_repo / "lib/.hidden.js").read_text() == "h\n"
+    assert (git_repo / "readme.md").read_text() == "doc\n"
+    assert not (git_repo.parent / "outside.js").exists() and not (git_repo / "missing.js").exists()
+
+
+def test_eslint_fix_ignores_findings_that_name_non_source_files(git_repo, monkeypatch):
+    from conftest import git
+
+    from src.schemas import Category, Finding, Severity
+
+    write(git_repo, "app.js", "x\n")
+    git(git_repo, "add", "-A")
+    calls = fake_tools(monkeypatch, {"eslint": proc("[]")})
+    bad = Finding(id="QA-1", category=Category.QUALITY, severity=Severity.LOW, file=".git/hooks/pre-commit",
+                  title="semi", detail="d", source_tool="eslint", rule="semi", autofix={"tool": "eslint"})
+    ((_, attempt),) = by_name("node").deterministic_fixes(str(git_repo), [bad])
+    assert attempt.patch_applied is False and calls == []
