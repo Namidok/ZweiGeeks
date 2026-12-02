@@ -245,3 +245,59 @@ def test_no_warning_when_no_repo_code_ran(git_repo, monkeypatch):
     write(git_repo, "main.go", "package main\n")
     monkeypatch.setattr(auditor, "chat", mock.Mock(return_value=ollama_reply("[]")))
     assert auditor.run_audit(str(git_repo)).warnings == []
+
+
+def test_containers_are_capped_and_named(tmp_path, monkeypatch):
+    fake_tools(monkeypatch, {"docker": proc()})
+    cmd = sandbox._container_cmd(["go", "test"], str(tmp_path), "go", None, str(tmp_path / "s"), "zweigeeks-abc")
+    for flag, value in [("--name", "zweigeeks-abc"), ("--pids-limit", "512"), ("--memory", "4g"),
+                        ("--cpus", "2"), ("--cap-drop", "ALL"), ("--security-opt", "no-new-privileges")]:
+        assert cmd[cmd.index(flag) + 1] == value
+    assert "--init" in cmd
+
+
+def test_a_container_that_times_out_is_removed(tmp_path, monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(config, "SANDBOX", True)
+    calls = []
+
+    def docker(cmd, cwd):
+        calls.append(cmd)
+        if cmd[1] == "run":
+            raise subprocess.TimeoutExpired(cmd, 1)
+        return proc()
+
+    fake_tools(monkeypatch, {"docker": docker})
+    with pytest.raises(subprocess.TimeoutExpired):
+        sandbox.run_repo_code(["go", "test"], str(tmp_path), language="go", timeout=1)
+    name = calls[1][calls[1].index("--name") + 1]
+    assert calls[-1][1:] == ["rm", "-f", name]
+
+
+def test_linters_that_run_repo_code_go_through_the_sandbox(git_repo, monkeypatch):
+    from conftest import git
+
+    from src.languages import AuditContext
+
+    monkeypatch.setattr(config, "SANDBOX", True)
+    write(git_repo, "eslint.config.js", "export default [];\n")
+    write(git_repo, "app.js", "x\n")
+    git(git_repo, "add", "-A")
+    calls = fake_tools(monkeypatch, {"docker": proc("[]"), "eslint": proc("[]")})
+    step = next(s for s in by_name("node").audit_steps(str(git_repo)) if s.tool == "eslint")
+    step.run(AuditContext(str(git_repo)))
+    assert calls[-1][1] == "run" and "eslint" in calls[-1]  # in the container, not on the host
+
+
+def test_eslint_on_the_host_counts_as_running_repo_code(git_repo, monkeypatch):
+    from conftest import git
+
+    write(git_repo, "package.json", "{}")
+    write(git_repo, "eslint.config.js", "export default [];\n")
+    write(git_repo, "app.js", "x\n")
+    git(git_repo, "add", "-A")
+    monkeypatch.setattr(auditor, "chat", mock.Mock(return_value=ollama_reply("[]")))
+    fake_tools(monkeypatch, {"eslint": proc("[]")})
+    report = auditor.run_audit(str(git_repo))
+    assert any("ran on the host" in w for w in report.warnings)

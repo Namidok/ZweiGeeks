@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..schemas import Category, Finding, FixAttempt, Severity
-from ..tools import external
+from ..tools import external, sandbox
 from ..tools.project import project_files, relative_to_repo
 from . import treesitter
 from .base import (
@@ -97,9 +97,12 @@ def _run_eslint(repo_path: str, files: list[str], fix: bool = False) -> tuple[Op
     if fix:
         cmd.append("--fix")
     try:
-        proc = external.run([*cmd, *external.as_paths(files)], cwd=repo_path, timeout=600)
+        # ESLint executes the repo's eslint.config.js: that's the repo's code.
+        proc = sandbox.run_repo_code([*cmd, *external.as_paths(files)], repo_path, language="node", timeout=600)
     except (OSError, subprocess.SubprocessError) as exc:
         return None, f"eslint didn't run: {exc}"
+    if sandbox.could_not_start(proc):
+        return None, f"eslint couldn't start (exit {proc.returncode}): {external.first_line(proc.stderr)}"
     try:
         data = json.loads(proc.stdout)
     except ValueError:

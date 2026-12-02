@@ -4,7 +4,12 @@ That code is the repo's, not ZweiGeeks', so everything that executes it
 goes through run_repo_code(). With ZWEIGEEKS_SANDBOX=1 and Docker running,
 each command runs in a throwaway container: no network, the repo mounted
 read-only and copied into a writable scratch directory, the host user's
-uid. Otherwise it runs on the host, and the report says so.
+uid. Otherwise it runs on the host, and the report says so. Linters that load
+repo-controlled code (ESLint's config, cargo's build.rs and proc macros,
+RuboCop plugins) go through here too.
+
+The container is capped (memory, CPUs, processes), drops every Linux
+capability, and is removed by name if a command times out.
 
 The container image has to have the toolchain *and* the project's
 dependencies, since nothing can be downloaded inside: the defaults are the
@@ -19,6 +24,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -79,7 +85,9 @@ def could_not_start(proc: subprocess.CompletedProcess) -> bool:
     return "No module named pytest" in (proc.stderr or "")
 
 
-def _container_cmd(cmd: list[str], repo_path: str, language: str, env: Optional[dict], scratch: str) -> list[str]:
+def _container_cmd(
+    cmd: list[str], repo_path: str, language: str, env: Optional[dict], scratch: str, name: str = "zweigeeks-sandbox",
+) -> list[str]:
     repo = str(Path(repo_path).resolve())
     host_tmp = str(Path(tempfile.gettempdir()).resolve())
     made: list[str] = []
@@ -110,8 +118,13 @@ def _container_cmd(cmd: list[str], repo_path: str, language: str, env: Optional[
         env_args += ["-e", f"{key}={inside(value)}"]
     setup = "cp -a /src/. /work/" + "".join(f" && mkdir -p {d}" for d in made)
     user = ["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
+    limits = [
+        "--init", "--pids-limit", "512", "--memory", os.environ.get("ZWEIGEEKS_SANDBOX_MEMORY", "4g"),
+        "--cpus", os.environ.get("ZWEIGEEKS_SANDBOX_CPUS", "2"),
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+    ]
     return [
-        external.which("docker") or "docker", "run", "--rm", "--network", "none",
+        external.which("docker") or "docker", "run", "--rm", "--name", name, "--network", "none", *limits,
         "-v", f"{repo}:/src:ro", "-v", f"{scratch}:/work", "-w", "/work", "-e", "HOME=/tmp",
         *user, *env_args, image_for(language) or DEFAULT_IMAGES["python"],
         "sh", "-c", f'{setup} && exec "$@"', "sh", *inner,
@@ -127,8 +140,16 @@ def run_repo_code(
     if not active():
         return external.run(cmd, cwd=repo_path, timeout=timeout, env=env)
     scratch = tempfile.mkdtemp(prefix="zweigeeks-sandbox-")
+    name = f"zweigeeks-{uuid.uuid4().hex[:12]}"
     try:
-        return external.run(_container_cmd(cmd, repo_path, language, env, scratch), timeout=timeout)
+        return external.run(_container_cmd(cmd, repo_path, language, env, scratch, name), timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # Killing `docker run` doesn't stop the container: remove it by name.
+        try:
+            external.run([external.which("docker") or "docker", "rm", "-f", name], timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        raise
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 

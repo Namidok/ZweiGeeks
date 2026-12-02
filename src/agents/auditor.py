@@ -451,13 +451,15 @@ def run_audit(repo_path: str, on_event: EventCallback = None, improvements: bool
     )
 
 
-# Audit steps that build the repo, i.e. run its build scripts and plugins.
-_BUILD_STEPS = {"javac", "dotnet build"}
+# Static steps that execute code the repo controls: build scripts and
+# plugins (javac via Maven/Gradle, dotnet build, cargo's build.rs and proc
+# macros), ESLint's config file, RuboCop plugins.
+_REPO_CODE_STEPS = {"javac", "dotnet build", "clippy", "eslint", "rubocop"}
 
 
 def _ran_repo_code(ctx: AuditContext) -> bool:
     return any(
-        caps.get("tests") or _BUILD_STEPS & set(caps.get("static", []))
+        caps.get("tests") or _REPO_CODE_STEPS & set(caps.get("static", []))
         for caps in ctx.ran.values()
     )
 

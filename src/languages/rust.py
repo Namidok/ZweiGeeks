@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..schemas import Category, Finding, Severity
-from ..tools import external
+from ..tools import external, sandbox
 from ..tools.project import relative_to_repo
 from .base import STATIC, AuditContext, LanguageAdapter, Step, StepResult, missing_tool, new_finding, run_build, tests_step
 
@@ -68,10 +68,13 @@ def _cargo() -> str:
 
 def _clippy(ctx: AuditContext) -> StepResult:
     try:
-        proc = external.run([_cargo(), "clippy", "--message-format=json", "--quiet"], cwd=ctx.repo_path,
-                            timeout=1800, env=target_env(ctx.repo_path))
+        # Compiling runs the repo's build.rs and proc macros: the repo's code.
+        proc = sandbox.run_repo_code([_cargo(), "clippy", "--message-format=json", "--quiet"], ctx.repo_path,
+                                     language="rust", timeout=1800, env=target_env(ctx.repo_path))
     except (OSError, subprocess.SubprocessError) as exc:
         return StepResult(ran=False, skip_reason=f"cargo clippy didn't run: {exc}")
+    if sandbox.could_not_start(proc):
+        return StepResult(ran=False, skip_reason=f"cargo couldn't start (exit {proc.returncode})")
     found = clippy_findings(proc.stdout, ctx.repo_path)
     if "no such command" in proc.stderr and "clippy" in proc.stderr:
         return StepResult(ran=False, raw=proc.stderr, skip_reason="clippy not installed (rustup component add clippy)")
