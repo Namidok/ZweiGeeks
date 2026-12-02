@@ -92,6 +92,11 @@ class AuditReport(BaseModel):
         "this flag means 'nothing reviewed', not 'nothing found' - never treat it as a "
         "pass.",
     )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Things the reader must know to trust the result: code ran unsandboxed, "
+        "the verifier isn't independent of the Fixer, ...",
+    )
     incomplete_reason: Optional[str] = Field(
         default=None,
         description="Why audit_incomplete is set: 'ollama_wedged' (repeated timeouts), "

@@ -169,7 +169,12 @@ def _ruff(ctx: AuditContext) -> StepResult:
 
 
 def _pytest(ctx: AuditContext) -> StepResult:
-    summary, raw = quality.run_tests_with_coverage(ctx.repo_path)
+    from ..tools import sandbox, test_gate
+
+    if sandbox.active():
+        summary, raw = sandbox.run_python_tests(ctx.repo_path, PythonAdapter().test_command(ctx.repo_path))
+    else:
+        summary, raw = quality.run_tests_with_coverage(ctx.repo_path)
     found = []
     # None means the suite couldn't be run (e.g. no pytest in the
     # project's environment) - that's not evidence of failing tests.
@@ -184,6 +189,8 @@ def _pytest(ctx: AuditContext) -> StepResult:
             ),
         ))
     ran = summary.get("passed") is not None
+    if ran:
+        test_gate.record(ctx.repo_path, bool(summary.get("passed")))
     return StepResult(
         found, done={"passed": summary.get("passed"), "skipped": summary.get("skipped")}, raw=raw,
         ran=ran, skip_reason=None if ran else (summary.get("skipped") or "the test suite couldn't be run"),
@@ -320,13 +327,21 @@ def import_check(repo_path: str, rel_path: Optional[str]) -> Optional[tuple[bool
     if not name:
         return None
     python = project_python(repo_path) or sys.executable
+    cmd = [python, "-c", f"import importlib; importlib.import_module({name!r})"]
+    from ..tools import sandbox
+
     try:
-        proc = subprocess.run(
-            [python, "-c", f"import importlib; importlib.import_module({name!r})"],
-            cwd=repo_path, capture_output=True, text=True,
-            timeout=config.FIXER_IMPORT_TIMEOUT_SECONDS,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-        )
+        if sandbox.active():
+            proc = sandbox.run_repo_code(cmd, repo_path, language="python", timeout=config.FIXER_IMPORT_TIMEOUT_SECONDS,
+                                         env={"PYTHONDONTWRITEBYTECODE": "1"})
+            if sandbox.could_not_start(proc):
+                return None
+        else:
+            proc = subprocess.run(
+                cmd, cwd=repo_path, capture_output=True, text=True,
+                timeout=config.FIXER_IMPORT_TIMEOUT_SECONDS,
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            )
     except (OSError, subprocess.SubprocessError):
         return None
     lines = [line for line in proc.stderr.strip().splitlines() if line.strip()]

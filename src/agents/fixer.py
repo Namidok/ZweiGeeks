@@ -28,6 +28,7 @@ from ..languages import python as python_lang
 from ..languages.base import STRING_LITERAL
 from ..ollama_client import OllamaTimeout, chat, extract_content, llm_role, was_truncated
 from ..schemas import Finding, FixAttempt
+from ..tools import test_gate
 
 EventCallback = Optional[Callable[[str, dict], None]]
 
@@ -728,6 +729,9 @@ def _apply_fix(
     # writing, so code that was already broken (or needs config we don't
     # have) doesn't block fixes.
     before = adapter.check_build(repo_path, finding.file) if adapter else None
+    # Did the repo's own tests pass before the edit? (Remembered from the
+    # audit or the last accepted edit when nothing changed since.)
+    tests_before = test_gate.passed_before(repo_path, adapter) if adapter and config.FIXER_TEST_GATE else None
     original_bytes = target.read_bytes()
 
     # newline="" so write_text doesn't translate the line endings we just restored.
@@ -738,6 +742,18 @@ def _apply_fix(
         if after and not after[0]:
             target.write_bytes(original_bytes)
             return _reject(on_event, finding, adapter.build_reason, adapter.build_rejection(after[1]))
+
+    if tests_before:
+        _emit(on_event, "fix_test_gate", {"finding_id": finding.id})
+        tests_after = test_gate.run(repo_path, adapter)
+        if tests_after and not tests_after[0]:
+            target.write_bytes(original_bytes)
+            test_gate.record(repo_path, True)  # back to the content that passed
+            return _reject(
+                on_event, finding, "breaks_tests",
+                f"Rejected and rolled back: the repo's tests passed before the edit and fail after it "
+                f"({tests_after[1]}).",
+            )
 
     _emit(on_event, "fix_applied", {"finding_id": finding.id, "file": finding.file})
     return FixAttempt(

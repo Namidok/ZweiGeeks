@@ -37,7 +37,7 @@ from ..fingerprint import assign_fingerprints
 from ..languages import AuditContext, Step, universal
 from ..ollama_client import OllamaTimeout, chat, extract_content, llm_role
 from ..schemas import AuditReport, Category, Finding, Severity
-from ..tools import project, repo_hygiene, ui_checks
+from ..tools import project, repo_hygiene, sandbox, ui_checks
 
 # The language adapters call these modules; tests patch them through the
 # auditor (auditor.security.run_bandit, ...), which patches the module itself.
@@ -434,7 +434,13 @@ def run_audit(repo_path: str, on_event: EventCallback = None, improvements: bool
         _emit(on_event, "improvements_done", {"count": len(suggestions)})
 
     assign_fingerprints(collector.findings, repo_path)
+    warnings = []
+    if _ran_repo_code(ctx):
+        warning = sandbox.host_execution_warning()
+        if warning:
+            warnings.append(warning)
     return AuditReport(
+        warnings=warnings,
         findings=collector.findings,
         raw_tool_output=ctx.raw_outputs,
         improvements=suggestions,
@@ -442,6 +448,17 @@ def run_audit(repo_path: str, on_event: EventCallback = None, improvements: bool
         speculative_dropped=speculative,
         audit_incomplete=incomplete_reason is not None,
         incomplete_reason=incomplete_reason,
+    )
+
+
+# Audit steps that build the repo, i.e. run its build scripts and plugins.
+_BUILD_STEPS = {"javac", "dotnet build"}
+
+
+def _ran_repo_code(ctx: AuditContext) -> bool:
+    return any(
+        caps.get("tests") or _BUILD_STEPS & set(caps.get("static", []))
+        for caps in ctx.ran.values()
     )
 
 

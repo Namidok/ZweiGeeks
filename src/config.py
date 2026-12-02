@@ -133,6 +133,15 @@ SEMGREP_CONFIG = os.environ.get("SEMGREP_CONFIG", "")
 # download it first with `osv-scanner --download-offline-databases`).
 OSV_SCANNER_OFFLINE = os.environ.get("OSV_SCANNER_OFFLINE", "0") == "1"
 
+# The repo's own tests as a gate on every LLM edit: when they passed before
+# the edit and fail after it, the edit is rolled back. 0 turns it off (the
+# next audit still runs them).
+FIXER_TEST_GATE = os.environ.get("FIXER_TEST_GATE", "1") != "0"
+# Run the repo's tests, builds and import checks in a Docker container
+# (no network, read-only copy of the repo). Without Docker they run on the
+# host and the report warns. Images: ZWEIGEEKS_SANDBOX_IMAGE_<LANGUAGE>.
+SANDBOX = os.environ.get("ZWEIGEEKS_SANDBOX", "0") == "1"
+
 # Time limits for running the audited repo's own test suite and build (the
 # audit's test step, the build gate after an edit, and the test gate).
 TEST_TIMEOUT_SECONDS = int(os.environ.get("TEST_TIMEOUT_SECONDS", "600"))

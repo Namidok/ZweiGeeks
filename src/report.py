@@ -229,6 +229,9 @@ def generate_pdf_report(
             )
         )
 
+    for warning in report.warnings:
+        story.append(Paragraph(f"&#9888; {escape(warning)}", _WARNING))
+
     if review is not None:
         story.extend(_review_section(review))
         story.append(Paragraph("Audit findings", _SECTION_HEADER))

@@ -124,6 +124,7 @@ class RunLog:
                 "calls": sum(v["calls"] for v in llm.values()),
                 "seconds": round(sum(v["seconds"] for v in llm.values()), 1),
             },
+            "warnings": list(report.warnings) if report else [],
             "log_path": str(self.path),
             **self._extra,
         }
@@ -164,5 +165,7 @@ def format_summary(s: dict) -> str:
         if s.get("skipped_patch"):
             out.append(f"  skipped patch: {s['skipped_patch']}")
         out.append("")
+    for warning in s.get("warnings") or []:
+        out.append(f"WARNING: {warning}")
     out.append(f"Log: {s['log_path']}")
     return "\n".join(out)

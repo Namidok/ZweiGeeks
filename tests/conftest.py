@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from src import config, ollama_client
-from src.tools import external
+from src.tools import external, sandbox, test_gate
 
 
 class _NoRealOllama:
@@ -27,6 +27,12 @@ class _NoRealOllama:
 def _isolate_from_ollama(monkeypatch):
     monkeypatch.setattr(ollama_client.ollama, "Client", _NoRealOllama)
     monkeypatch.setattr(config, "OLLAMA_AUTO_RESTART_ON_TIMEOUT", False)
+    # Off unless a test opts in (it runs the audited repo's suite after
+    # every edit); the sandbox likewise, and its Docker probe is forgotten.
+    monkeypatch.setattr(config, "FIXER_TEST_GATE", False)
+    monkeypatch.setattr(config, "SANDBOX", False)
+    sandbox.reset()
+    test_gate.forget()
 
 
 def _unmocked_external_run(cmd, *args, **kwargs):

@@ -27,6 +27,7 @@ from .ollama_client import call_listener
 from .report import generate_pdf_report
 from .runlog import RunLog, format_summary
 from .schemas import AuditReport, Finding, FixAttempt, Review
+from .tools import sandbox
 
 EventCallback = Optional[Callable[[str, dict], None]]
 
@@ -301,6 +302,31 @@ def build_graph(on_event: EventCallback = None, runlog: Optional[RunLog] = None)
     return graph.compile()
 
 
+def verifier_warning() -> Optional[str]:
+    if config.VERIFIER_MODEL != config.FIXER_MODEL:
+        return None
+    return (
+        f"The verifier is not independent: VERIFIER_MODEL and FIXER_MODEL are both {config.FIXER_MODEL}, "
+        "so the model that wrote each fix also approved it. Set VERIFIER_MODEL to a different model "
+        "(e.g. `ollama pull qwen3:8b`, then VERIFIER_MODEL=qwen3:8b) for an independent check."
+    )
+
+
+def _add_fix_run_warnings(state: dict) -> None:
+    """Warnings that only apply when fixes were attempted: a verifier that
+    isn't independent, and gates that ran the repo's code on the host."""
+    report: AuditReport = state["report"]
+    attempted = [a for a in state.get("fix_attempts") or [] if a.kind != "deterministic"]
+    if not attempted:
+        return
+    found = [verifier_warning()]
+    if config.FIXER_IMPORT_CHECK or config.FIXER_TEST_GATE:
+        found.append(sandbox.host_execution_warning())
+    for warning in found:
+        if warning and warning not in report.warnings:
+            report.warnings.append(warning)
+
+
 def _close_with_review(state: dict, repo_path: str, on_event: EventCallback,
                        runlog: Optional[RunLog], apply: bool) -> Review:
     """JAX's closing review of the repo - also when nothing was found - and,
@@ -418,6 +444,7 @@ def run_pipeline(
             git_utils.remove_worktree(repo, worktree)
             _emit(on_event, "worktree_removed", {})
 
+    _add_fix_run_warnings(final_state)
     pdf_path = None
     try:
         pdf_path = generate_pdf_report(final_state["report"], repo_path, review=final_state.get("review"))
@@ -521,6 +548,7 @@ def _run_in_place(repo, repo_path: str, max_iterations: int, on_event: EventCall
             Path(patch).write_text(diff)
             _emit(on_event, "fixes_applied", {"files": changed, "skipped": skipped, "skipped_patch": None})
 
+    _add_fix_run_warnings(final_state)
     pdf_path = None
     try:
         pdf_path = generate_pdf_report(final_state["report"], repo_path, review=final_state.get("review"))

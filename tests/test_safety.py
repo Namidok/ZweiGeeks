@@ -1,0 +1,247 @@
+"""The safety gates around the repo's own code: the test gate on each LLM
+edit (tools/test_gate.py), the Docker sandbox (tools/sandbox.py), and the
+warnings a run reports (code ran unsandboxed, the verifier isn't
+independent). Nothing really runs: every command is faked."""
+
+from __future__ import annotations
+
+import tempfile
+from unittest import mock
+
+import pytest
+from conftest import fake_tools, ollama_reply, proc, write
+
+import src.report as report_mod
+from src import config, graph
+from src.agents import auditor, fixer
+from src.languages import by_name
+from src.report import generate_pdf_report
+from src.runlog import format_summary
+from src.schemas import AuditReport, Category, Finding, FixAttempt, Severity
+from src.tools import sandbox, test_gate
+
+HANDLER = "import ast\n\ndef handler(data):\n    return eval(data)\n"
+EDIT = "<<<<<<< SEARCH\n    return eval(data)\n=======\n    return ast.literal_eval(data)\n>>>>>>> REPLACE"
+APPROVE = '{"resolved": true, "preserves_behavior": true, "reason": "ok"}'
+
+
+def _fix(repo, monkeypatch):
+    def _chat(model, messages, options=None, timeout=None):
+        return ollama_reply(APPROVE if messages[0]["content"] == fixer.VERIFY_SYSTEM_PROMPT else EDIT)
+
+    monkeypatch.setattr(fixer, "chat", mock.Mock(side_effect=_chat))
+    finding = Finding(id="SEC-001", category=Category.SECURITY, severity=Severity.HIGH, file="handler.py",
+                      line=4, title="eval", detail="d", source_tool="llm-review")
+    return fixer.apply_fix(str(repo), finding)
+
+
+def scripted_suite(monkeypatch, outcomes):
+    """The repo's test suite: each run returns the next exit code."""
+    runs = iter(outcomes)
+    calls = []
+
+    def run_repo_code(cmd, repo_path, *, language, timeout, env=None):
+        calls.append(cmd)
+        code = next(runs)
+        return proc("1 failed" if code else "3 passed", returncode=code)
+
+    monkeypatch.setattr(sandbox, "run_repo_code", run_repo_code)
+    return calls
+
+
+# --- the test gate ------------------------------------------------------------------------
+
+
+def test_an_edit_that_breaks_passing_tests_is_rolled_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "FIXER_TEST_GATE", True)
+    write(tmp_path, "handler.py", HANDLER)
+    calls = scripted_suite(monkeypatch, [0, 1])  # before: pass, after: fail
+
+    attempt = _fix(tmp_path, monkeypatch)
+
+    assert (attempt.patch_applied, attempt.reason) == (False, "breaks_tests")
+    assert "1 failed" in attempt.notes
+    assert (tmp_path / "handler.py").read_text() == HANDLER
+    assert len(calls) == 2
+
+
+def test_an_edit_is_kept_when_the_tests_still_pass(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "FIXER_TEST_GATE", True)
+    write(tmp_path, "handler.py", HANDLER)
+    scripted_suite(monkeypatch, [0, 0])
+    assert _fix(tmp_path, monkeypatch).patch_applied is True
+    # The run after the edit is the next edit's baseline: no second run needed.
+    assert test_gate.passed_before(str(tmp_path), by_name("python")) is True
+
+
+def test_tests_that_already_failed_cannot_veto_an_edit(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "FIXER_TEST_GATE", True)
+    write(tmp_path, "handler.py", HANDLER)
+    calls = scripted_suite(monkeypatch, [1])
+    assert _fix(tmp_path, monkeypatch).patch_applied is True
+    assert len(calls) == 1  # no "after" run: a failing suite can't tell us anything
+
+
+def test_the_audits_own_test_run_is_the_first_baseline(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "FIXER_TEST_GATE", True)
+    write(tmp_path, "handler.py", HANDLER)
+    test_gate.record(str(tmp_path), True)  # what the audit's test step does
+    calls = scripted_suite(monkeypatch, [0])  # only the run after the edit
+    assert _fix(tmp_path, monkeypatch).patch_applied is True
+    assert len(calls) == 1
+
+
+def test_a_changed_repo_needs_a_new_baseline(tmp_path, monkeypatch):
+    write(tmp_path, "a.py", "x = 1\n")
+    test_gate.record(str(tmp_path), True)
+    write(tmp_path, "a.py", "x = 22\n")
+    calls = scripted_suite(monkeypatch, [1])
+    assert test_gate.passed_before(str(tmp_path), by_name("python")) is False
+    assert len(calls) == 1
+
+
+def test_the_gate_can_be_switched_off(tmp_path, monkeypatch):
+    write(tmp_path, "handler.py", HANDLER)
+    calls = scripted_suite(monkeypatch, [])
+    assert _fix(tmp_path, monkeypatch).patch_applied is True and calls == []
+
+
+def test_a_suite_that_cannot_start_does_not_block(tmp_path, monkeypatch):
+    monkeypatch.setattr(sandbox, "run_repo_code", lambda *a, **k: proc(stderr="sh: npm: not found", returncode=127))
+    write(tmp_path, "package.json", '{"scripts": {"test": "jest"}}')
+    fake_tools(monkeypatch, {"npm": proc()})
+    assert test_gate.run(str(tmp_path), by_name("node")) is None
+
+
+# --- the sandbox ------------------------------------------------------------------------------
+
+
+def test_sandbox_needs_the_flag_and_a_running_docker(monkeypatch):
+    assert sandbox.active() is False
+    monkeypatch.setattr(config, "SANDBOX", True)
+    assert sandbox.active() is False  # no docker (conftest: nothing installed)
+    assert "UNSANDBOXED" in sandbox.host_execution_warning()
+    sandbox.reset()
+    fake_tools(monkeypatch, {"docker": proc("27.3.1")})
+    assert sandbox.active() is True and sandbox.host_execution_warning() is None
+
+
+def test_without_the_flag_the_report_says_code_ran_on_the_host():
+    assert "ZWEIGEEKS_SANDBOX=1" in sandbox.host_execution_warning()
+
+
+def test_the_container_has_no_network_and_a_read_only_repo(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / ".venv/bin").mkdir(parents=True)
+    wrapper = repo / "mvnw"
+    wrapper.write_text("")
+    fake_tools(monkeypatch, {"docker": proc()})
+    scratch = str(tmp_path / "scratch")
+    out_dir = str(tempfile.gettempdir()) + "/zweigeeks-cargo/abc"
+
+    go = sandbox._container_cmd(["/opt/homebrew/bin/go", "build", "-o", out_dir, "./..."], str(repo), "go",
+                                {"CARGO_TARGET_DIR": out_dir}, scratch)
+    assert go[go.index("--network") + 1] == "none"
+    assert f"{repo.resolve()}:/src:ro" in go and f"{scratch}:/work" in go
+    assert "golang:1.22" in go
+    script = go[go.index("-c") + 1]
+    inner = go[go.index(script) + 2:]
+    assert inner[0] == "go"  # the image's go, not the host's
+    assert inner[3].startswith("/tmp/zg-") and f"mkdir -p {inner[3]}" in script  # created inside
+    assert any(a.startswith("CARGO_TARGET_DIR=/tmp/zg-") for a in go)
+
+    mvn = sandbox._container_cmd([str(wrapper), "-q", "test"], str(repo), "java", None, scratch)
+    assert mvn[-3:] == ["/work/mvnw", "-q", "test"]
+    py = sandbox._container_cmd([str(repo / ".venv/bin/python"), "-m", "pytest"], str(repo), "python", None, scratch)
+    assert py[-3:] == ["python", "-m", "pytest"]
+
+
+def test_images_can_be_overridden_per_language(monkeypatch):
+    monkeypatch.setenv("ZWEIGEEKS_SANDBOX_IMAGE_PYTHON", "registry.local/app-with-deps:1")
+    assert sandbox.image_for("python") == "registry.local/app-with-deps:1"
+
+
+def test_repo_code_runs_through_docker_when_active(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "SANDBOX", True)
+    calls = fake_tools(monkeypatch, {"docker": proc("ok")})
+    sandbox.run_repo_code(["/usr/bin/go", "test", "./..."], str(tmp_path), language="go", timeout=60)
+    assert calls[-1][:2] == ["/opt/fake/bin/docker", "run"] and calls[-1][-3:] == ["go", "test", "./..."]
+
+
+def test_a_missing_image_offline_means_the_tests_did_not_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "SANDBOX", True)
+    fake_tools(monkeypatch, {"docker": lambda cmd, cwd: proc() if cmd[1] == "info"
+                             else proc(stderr="Unable to find image 'python:3.11-slim' locally", returncode=125)})
+    summary, _ = sandbox.run_python_tests(str(tmp_path), ["python", "-m", "pytest"])
+    assert summary["passed"] is None and "sandbox image" in summary["skipped"]
+
+
+def test_unmocked_repo_code_fails_loudly(tmp_path):
+    # The suite's guard: running the repo's code without faking it is an error.
+    with pytest.raises(RuntimeError, match="without mocking"):
+        sandbox.run_repo_code(["go", "test"], str(tmp_path), language="go", timeout=5)
+
+
+# --- warnings in the report --------------------------------------------------------------------
+
+
+def _state(attempts):
+    return {"report": AuditReport(), "fix_attempts": attempts}
+
+
+def _attempt(kind="llm"):
+    return FixAttempt(finding_id="SEC-001", file="a.py", patch_applied=True, notes="", kind=kind)
+
+
+def test_same_fixer_and_verifier_model_is_flagged(monkeypatch):
+    monkeypatch.setattr(config, "FIXER_MODEL", "qwen2.5-coder:7b")
+    monkeypatch.setattr(config, "VERIFIER_MODEL", "qwen2.5-coder:7b")
+    state = _state([_attempt()])
+    graph._add_fix_run_warnings(state)
+    assert any("verifier is not independent" in w for w in state["report"].warnings)
+
+    monkeypatch.setattr(config, "VERIFIER_MODEL", "qwen3:8b")
+    state = _state([_attempt()])
+    graph._add_fix_run_warnings(state)
+    assert not any("verifier" in w for w in state["report"].warnings)
+
+
+def test_no_fix_attempts_no_fix_run_warnings():
+    state = _state([_attempt(kind="deterministic")])
+    graph._add_fix_run_warnings(state)
+    assert state["report"].warnings == []
+
+
+def test_warnings_reach_the_pdf_and_the_run_summary(tmp_path, monkeypatch):
+    report = AuditReport(warnings=["The verifier is not independent: same model"])
+    built = {}
+
+    def capture(self, story, *args, **kwargs):
+        built["text"] = " ".join(getattr(f, "text", "") for f in story)
+
+    monkeypatch.setattr(report_mod.SimpleDocTemplate, "build", capture)
+    generate_pdf_report(report, str(tmp_path), output_path=str(tmp_path / "r.pdf"))
+    assert "verifier is not independent" in built["text"]
+
+    summary = {
+        "run_id": "r", "mode": "fix", "stop_reason": "x", "wall_time_s": 1, "audits": 1, "fix_passes": 0,
+        "fix_attempts": 0, "fixes_applied": {"llm": 0, "deterministic": 0}, "findings_by_source": {},
+        "rejections_by_reason": {}, "llm_calls": {}, "llm_total": {"calls": 0, "seconds": 0}, "log_path": "l",
+        "warnings": report.warnings,
+    }
+    assert "WARNING: The verifier is not independent" in format_summary(summary)
+
+
+def test_the_audit_warns_when_the_repos_tests_ran_on_the_host(git_repo, monkeypatch):
+    write(git_repo, "go.mod", "module m\n")
+    write(git_repo, "main.go", "package main\n")
+    monkeypatch.setattr(auditor, "chat", mock.Mock(return_value=ollama_reply("[]")))
+    fake_tools(monkeypatch, {"go": proc("ok")})
+    report = auditor.run_audit(str(git_repo))
+    assert any("ran on the host" in w for w in report.warnings)
+
+
+def test_no_warning_when_no_repo_code_ran(git_repo, monkeypatch):
+    write(git_repo, "main.go", "package main\n")
+    monkeypatch.setattr(auditor, "chat", mock.Mock(return_value=ollama_reply("[]")))
+    assert auditor.run_audit(str(git_repo)).warnings == []

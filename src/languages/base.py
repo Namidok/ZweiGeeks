@@ -146,6 +146,8 @@ def run_build(cmd: list[str], repo_path: str, language: str, env: Optional[dict]
         return False, f"timed out after {config.BUILD_TIMEOUT_SECONDS}s"
     except (OSError, subprocess.SubprocessError):
         return None
+    if sandbox.could_not_start(proc):
+        return None
     if proc.returncode == 0:
         return True, ""
     lines = [ln.strip() for ln in (proc.stderr + "\n" + proc.stdout).splitlines()]
@@ -168,9 +170,14 @@ def tests_step(adapter: "LanguageAdapter", tool: str) -> Step:
                                          timeout=config.TEST_TIMEOUT_SECONDS)
             passed, raw = proc.returncode == 0, proc.stdout + "\n" + proc.stderr
         except subprocess.TimeoutExpired:
-            passed, raw = False, f"timed out after {config.TEST_TIMEOUT_SECONDS}s"
+            proc, passed, raw = None, False, f"timed out after {config.TEST_TIMEOUT_SECONDS}s"
         except (OSError, subprocess.SubprocessError) as exc:
             return StepResult(ran=False, done={"passed": None}, skip_reason=f"`{' '.join(cmd)}` didn't run: {exc}")
+        if proc is not None and sandbox.could_not_start(proc):
+            return StepResult(ran=False, done={"passed": None}, raw=tail(raw),
+                              skip_reason=f"`{cmd[0]}` couldn't start (exit {proc.returncode}): {external.first_line(raw)}")
+        from ..tools import test_gate
+        test_gate.record(ctx.repo_path, passed)
         found = [] if passed else [new_finding(
             Category.TESTING, Severity.MEDIUM,
             f"`{' '.join(cmd)}` failed. Last output:\n{tail(raw, 15)}",
