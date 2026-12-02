@@ -1,0 +1,8 @@
+/repo/src/main/java/shop/Cart.java:12: error: cannot find symbol
+        return total + tax;
+                       ^
+  symbol:   variable tax
+  location: class Cart
+1 error
+
+FAILURE: Build failed with an exception.

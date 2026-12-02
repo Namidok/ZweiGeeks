@@ -239,3 +239,30 @@ def _applied(f: Finding, file: Optional[str], notes: str, took: float) -> FixAtt
 def _skipped(f: Finding, reason: str, notes: str) -> FixAttempt:
     return FixAttempt(finding_id=f.id, file=f.file, patch_applied=False, notes=notes,
                       reason=reason, kind="deterministic")
+
+
+applied = _applied
+skipped = _skipped
+
+
+def settle(
+    repo_path: str, findings: list[Finding], remaining: list[Finding], tool: str, on_event: EventCallback,
+    took: float = 0.0,
+) -> list[tuple[Finding, FixAttempt]]:
+    """After a linter's own fixer ran: a finding whose (file, rule, flagged
+    line) is still reported by the re-run wasn't fixed; the rest were."""
+    from ..fingerprint import assign_fingerprints
+
+    assign_fingerprints(remaining, repo_path)
+    still_there = {(r.file, r.rule, r.line_text or "") for r in remaining}
+    results = []
+    for f in findings:
+        if (f.file, f.rule, f.line_text or "") in still_there:
+            results.append((f, _skipped(f, "not_auto_fixable", f"{tool} couldn't fix {f.rule} on its own")))
+        else:
+            results.append((f, _applied(f, f.file, f"{tool} applied its own fix for {f.rule}.", took)))
+    fixed_files = sorted({f.file for f, a in results if a.patch_applied})
+    if fixed_files:
+        _emit(on_event, "deterministic_fix", {"tool": tool, "files": fixed_files,
+                                              "count": sum(a.patch_applied for _, a in results)})
+    return results

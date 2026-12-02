@@ -427,7 +427,8 @@ _DISMISS_PHRASES = re.compile(
 )
 
 
-_STATIC_TOOLS = {"bandit", "ruff", "semgrep"}
+_STATIC_TOOLS = {"bandit", "ruff", "semgrep", "eslint", "tsc", "go vet", "clippy", "javac", "rubocop",
+                 "cppcheck", "dotnet build"}
 
 
 def _line_still_there(text: str, finding: Finding) -> bool:

@@ -41,6 +41,13 @@ def run(
     )
 
 
+def as_paths(files: list[str]) -> list[str]:
+    """Repo-relative file names made safe to pass on a command line: a file
+    called `--config=x` in the audited repo must stay a file, not become a
+    flag, so relative names get a `./` prefix."""
+    return [f if f.startswith(("/", "./")) else f"./{f}" for f in files]
+
+
 def first_line(text: Optional[str], limit: int = 200) -> str:
     """The first non-blank line of a tool's output, for skip reasons."""
     for line in (text or "").splitlines():

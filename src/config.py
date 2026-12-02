@@ -132,3 +132,8 @@ SEMGREP_CONFIG = os.environ.get("SEMGREP_CONFIG", "")
 # Set to 1 to use its offline database instead (`--offline-vulnerabilities`;
 # download it first with `osv-scanner --download-offline-databases`).
 OSV_SCANNER_OFFLINE = os.environ.get("OSV_SCANNER_OFFLINE", "0") == "1"
+
+# Time limits for running the audited repo's own test suite and build (the
+# audit's test step, the build gate after an edit, and the test gate).
+TEST_TIMEOUT_SECONDS = int(os.environ.get("TEST_TIMEOUT_SECONDS", "600"))
+BUILD_TIMEOUT_SECONDS = int(os.environ.get("BUILD_TIMEOUT_SECONDS", "600"))

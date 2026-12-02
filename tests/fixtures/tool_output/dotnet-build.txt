@@ -1,0 +1,11 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+/repo/src/Api/Users.cs(12,17): error CS0103: The name 'tax' does not exist in the current context [/repo/src/Api/Api.csproj]
+/repo/src/Api/Data.cs(30,13): warning CA2100: Review if the query string passed to 'SqlCommand.SqlCommand(string cmdText, SqlConnection connection)' in 'Find', accepts any user input [/repo/src/Api/Api.csproj]
+/repo/src/Api/Data.cs(8,20): warning CS0168: The variable 'ex' is declared but never used [/repo/src/Api/Api.csproj]
+
+Build FAILED.
+
+/repo/src/Api/Users.cs(12,17): error CS0103: The name 'tax' does not exist in the current context [/repo/src/Api/Api.csproj]
+    2 Warning(s)
+    1 Error(s)

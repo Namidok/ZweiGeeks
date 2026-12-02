@@ -133,7 +133,11 @@ class AuditReport(BaseModel):
 
 
 _SEVERITY_RANK = {Severity.INFO: 0, Severity.LOW: 1, Severity.MEDIUM: 2, Severity.HIGH: 3, Severity.CRITICAL: 4}
-_NOT_LLM_FIXABLE = {"repo-hygiene", "pytest", "pip-audit", "osv-scanner", "gitleaks"}
+_NOT_LLM_FIXABLE = {
+    "repo-hygiene", "pytest", "pip-audit", "osv-scanner", "gitleaks",
+    # A formatter's verdict (fixed by running it) and module advisories (fixed in go.mod).
+    "gofmt", "govulncheck",
+}
 
 
 class FixAttempt(BaseModel):

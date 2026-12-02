@@ -116,7 +116,7 @@ def _semgrep(ctx: AuditContext, detected: list[LanguageAdapter]) -> StepResult:
     results, errors, raws = [], [], []
     for start in range(0, len(files), _SEMGREP_BATCH):
         cmd = [external.which("semgrep") or "semgrep", "scan", "--config", rules, "--json", "--metrics", "off",
-               "--disable-version-check", "--quiet", *files[start:start + _SEMGREP_BATCH]]
+               "--disable-version-check", "--quiet", *external.as_paths(files[start:start + _SEMGREP_BATCH])]
         try:
             proc = external.run(cmd, cwd=ctx.repo_path, timeout=900)
         except (OSError, subprocess.SubprocessError) as exc:

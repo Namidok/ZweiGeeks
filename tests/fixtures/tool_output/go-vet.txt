@@ -1,0 +1,6 @@
+# example.com/shop/billing
+# [example.com/shop/billing]
+./billing/invoice.go:14:2: fmt.Sprintf format %d has arg name of wrong type string
+./billing/invoice.go:22:9: unreachable code
+# example.com/shop
+vet: ./main.go:9:2: declared and not used: total

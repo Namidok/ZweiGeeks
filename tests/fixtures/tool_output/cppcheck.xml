@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<results version="2">
+    <cppcheck version="2.14.0"/>
+    <errors>
+        <error id="arrayIndexOutOfBounds" severity="error" msg="Array &apos;buf[8]&apos; accessed at index 8, which is out of bounds." verbose="Array &apos;buf[8]&apos; accessed at index 8, which is out of bounds." cwe="788" file0="src/parse.c">
+            <location file="src/parse.c" line="14" column="8" info="Array index out of bounds"/>
+        </error>
+        <error id="unusedVariable" severity="style" msg="Unused variable: tmp" verbose="Unused variable: tmp" cwe="563" file0="src/util.cpp">
+            <location file="src/util.cpp" line="5" column="9"/>
+        </error>
+        <error id="missingIncludeSystem" severity="information" msg="Include file: &lt;stdio.h&gt; not found." verbose="Include file: &lt;stdio.h&gt; not found."/>
+        <error id="checkersReport" severity="information" msg="Active checkers: 106/836" verbose="Active checkers: 106/836"/>
+    </errors>
+</results>

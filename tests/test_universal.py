@@ -85,7 +85,8 @@ def test_semgrep_output_becomes_findings(git_repo, monkeypatch):
     # The local ruleset (offline), no metrics, and only the project's own source files.
     assert cmd[cmd.index("--config") + 1].endswith("src/rules/semgrep.yml")
     assert cmd[cmd.index("--metrics") + 1] == "off"
-    assert sorted(cmd[-3:]) == ["a.js", "b.go", "e.c"]
+    # A file named like a flag stays a file: relative names get "./".
+    assert sorted(cmd[-3:]) == ["./a.js", "./b.go", "./e.c"]
     assert ctx.ran["node"]["static"] == ["semgrep"] and ctx.ran["go"]["static"] == ["semgrep"]
 
 

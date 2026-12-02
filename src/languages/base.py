@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from .. import config
 from ..schemas import Category, Finding, FixAttempt, Severity
+from ..tools import external, sandbox
 from . import treesitter
 
 EventCallback = Optional[Callable[[str, dict], None]]
@@ -125,6 +128,61 @@ class NamesResult:
     undefined: list[str] = field(default_factory=list)
 
 
+def missing_tool(name: str, how: str, repo_path: Optional[str] = None) -> Optional[str]:
+    """None when the tool is installed, else the skip reason."""
+    return None if external.which(name, repo_path) else f"{name} not installed ({how})"
+
+
+def tail(text: str, lines: int = 40) -> str:
+    return "\n".join((text or "").strip().splitlines()[-lines:])
+
+
+def run_build(cmd: list[str], repo_path: str, language: str, env: Optional[dict] = None) -> Optional[tuple[bool, str]]:
+    """Runs a build/compile command of the repo: (ok, first error line), or
+    None when it couldn't run at all."""
+    try:
+        proc = sandbox.run_repo_code(cmd, repo_path, language=language, timeout=config.BUILD_TIMEOUT_SECONDS, env=env)
+    except subprocess.TimeoutExpired:
+        return False, f"timed out after {config.BUILD_TIMEOUT_SECONDS}s"
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode == 0:
+        return True, ""
+    lines = [ln.strip() for ln in (proc.stderr + "\n" + proc.stdout).splitlines()]
+    errors = [ln for ln in lines if re.search(r"\berror\b", ln, re.IGNORECASE)]
+    return False, (errors or [ln for ln in lines if ln] or ["failed"])[0][:300]
+
+
+def tests_step(adapter: "LanguageAdapter", tool: str) -> Step:
+    """The audit step that runs the repo's own test suite (adapter.test_command)."""
+
+    def unavailable(ctx: AuditContext) -> Optional[str]:
+        if adapter.test_command(ctx.repo_path):
+            return None
+        return adapter.test_skip_reason(ctx.repo_path)
+
+    def run(ctx: AuditContext) -> StepResult:
+        cmd = adapter.test_command(ctx.repo_path) or []
+        try:
+            proc = sandbox.run_repo_code(cmd, ctx.repo_path, language=adapter.name,
+                                         timeout=config.TEST_TIMEOUT_SECONDS)
+            passed, raw = proc.returncode == 0, proc.stdout + "\n" + proc.stderr
+        except subprocess.TimeoutExpired:
+            passed, raw = False, f"timed out after {config.TEST_TIMEOUT_SECONDS}s"
+        except (OSError, subprocess.SubprocessError) as exc:
+            return StepResult(ran=False, done={"passed": None}, skip_reason=f"`{' '.join(cmd)}` didn't run: {exc}")
+        found = [] if passed else [new_finding(
+            Category.TESTING, Severity.MEDIUM,
+            f"`{' '.join(cmd)}` failed. Last output:\n{tail(raw, 15)}",
+            source_tool=tool, title="Test suite not passing",
+            resolution="Install the project's dependencies, run the suite locally and fix what fails; "
+            "the next audit re-runs it.",
+        )]
+        return StepResult(found, done={"passed": passed}, raw=tail(raw, 200))
+
+    return Step(tool, TESTS, run, unavailable)
+
+
 class LanguageAdapter:
     """Base class. Subclasses set the class attributes and override what
     their language supports; everything has a safe default."""
@@ -180,6 +238,10 @@ class LanguageAdapter:
         """The command that runs the repo's own tests, or None when there's
         no runnable suite (or its tool isn't installed)."""
         return None
+
+    def test_skip_reason(self, repo_path: str) -> str:
+        """Why test_command is None, for the report."""
+        return f"no way to run {self.display_name} tests here"
 
     # --- deterministic fixes ------------------------------------------------
 
