@@ -52,7 +52,8 @@ def _run_rubocop(repo_path: str, files: list[str], fix: bool = False) -> tuple[O
     cmd = _rubocop_cmd(repo_path) + (["--autocorrect"] if fix else [])
     try:
         # .rubocop.yml can `require:` plugins from the repo: the repo's code.
-        proc = sandbox.run_repo_code([*cmd, *external.as_paths(files)], repo_path, language="ruby", timeout=600)
+        proc = sandbox.run_repo_code([*cmd, *external.as_paths(files)], repo_path, language="ruby", timeout=600,
+                                     write_back=files if fix else None)
     except (OSError, subprocess.SubprocessError) as exc:
         return None, f"rubocop didn't run: {exc}"
     # 0: no offenses, 1: offenses; 2: rubocop itself failed.

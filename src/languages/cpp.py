@@ -9,7 +9,6 @@ tree. Tests: `ctest` when the CMake project declares tests.
 
 from __future__ import annotations
 
-import shlex
 import subprocess
 import xml.etree.ElementTree as ET  # nosec B405 - parses cppcheck's own report, written just now
 from pathlib import Path
@@ -107,9 +106,10 @@ class CppAdapter(LanguageAdapter):
         cmake, ctest = _cmake(repo_path), external.which("ctest")
         if not cmake or not ctest or not _declares_tests(repo_path):
             return None
-        build = shlex.quote(_build_dir(repo_path))
-        return ["sh", "-c", f"{shlex.quote(cmake)} -S . -B {build} >/dev/null && "
-                f"{shlex.quote(cmake)} --build {build} && {shlex.quote(ctest)} --test-dir {build} --output-on-failure"]
+        # Tool names, not host paths, and the build dir as an argument: the
+        # same command works on the host and in the sandbox (which maps it).
+        return ["sh", "-c", 'cmake -S . -B "$1" >/dev/null && cmake --build "$1" && '
+                'ctest --test-dir "$1" --output-on-failure', "sh", _build_dir(repo_path)]
 
     def test_skip_reason(self, repo_path: str) -> str:
         if not (Path(repo_path) / "CMakeLists.txt").is_file():
@@ -122,11 +122,10 @@ class CppAdapter(LanguageAdapter):
         cmake = _cmake(repo_path)
         if not cmake:
             return None
-        build = _build_dir(repo_path)
-        configured = run_build([cmake, "-S", ".", "-B", build], repo_path, self.name)
-        if not configured or not configured[0]:
-            return configured
-        return run_build([cmake, "--build", build], repo_path, self.name)
+        # Configure and build in one command: in the sandbox each command gets
+        # a fresh container, so a separate configure step would be lost.
+        script = 'cmake -S . -B "$1" >/dev/null && cmake --build "$1"'
+        return run_build(["sh", "-c", script, "sh", _build_dir(repo_path)], repo_path, self.name)
 
     def gate_support(self, repo_path: str) -> dict[str, Optional[str]]:
         support = super().gate_support(repo_path)

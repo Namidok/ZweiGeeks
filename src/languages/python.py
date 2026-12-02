@@ -190,7 +190,7 @@ def _pytest(ctx: AuditContext) -> StepResult:
         ))
     ran = summary.get("passed") is not None
     if ran:
-        test_gate.record(ctx.repo_path, bool(summary.get("passed")))
+        test_gate.record(ctx.repo_path, "python", bool(summary.get("passed")))
     return StepResult(
         found, done={"passed": summary.get("passed"), "skipped": summary.get("skipped")}, raw=raw,
         ran=ran, skip_reason=None if ran else (summary.get("skipped") or "the test suite couldn't be run"),

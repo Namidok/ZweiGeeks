@@ -9,6 +9,7 @@ any call it didn't mock fails loudly (tests/conftest.py).
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import os
 import shutil
@@ -67,6 +68,8 @@ def private_dir(kind: str, repo_path: str) -> str:
     key = hashlib.sha1(str(Path(repo_path).resolve()).encode(), usedforsecurity=False).hexdigest()[:12]
     path = cache_root() / kind / key
     try:
+        # ~/.cache itself may not exist yet (a fresh macOS account).
+        cache_root().parent.mkdir(parents=True, exist_ok=True)
         for d in (cache_root(), cache_root() / kind, path):
             d.mkdir(mode=0o700, exist_ok=True)
             info = os.lstat(d)
@@ -76,7 +79,20 @@ def private_dir(kind: str, repo_path: str) -> str:
                 raise PermissionError(f"{d} belongs to another user")
         return str(path)
     except OSError:
-        return tempfile.mkdtemp(prefix=f"zweigeeks-{kind}-")
+        # Reused for the rest of this process (so builds stay incremental) and
+        # removed when it exits, instead of a new build tree per call.
+        if (kind, key) not in _fallback_dirs:
+            _fallback_dirs[(kind, key)] = tempfile.mkdtemp(prefix=f"zweigeeks-{kind}-")
+        return _fallback_dirs[(kind, key)]
+
+
+_fallback_dirs: dict[tuple[str, str], str] = {}
+
+
+@atexit.register
+def _remove_fallback_dirs() -> None:
+    for d in _fallback_dirs.values():
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def first_line(text: Optional[str], limit: int = 200) -> str:

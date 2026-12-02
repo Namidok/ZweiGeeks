@@ -74,6 +74,9 @@ class AuditContext:
         self.reported_advisories: set[tuple[str, str]] = set()
         # Manifests/lockfiles some dependency tool actually checked.
         self.manifests_checked: set[str] = set()
+        # Whether any step started code the repo controls (tests, builds,
+        # linters that load repo config) - whether it succeeded or not.
+        self.executed_repo_code = False
 
     def emit(self, event: str, payload: dict) -> None:
         if self.on_event:
@@ -177,7 +180,7 @@ def tests_step(adapter: "LanguageAdapter", tool: str) -> Step:
             return StepResult(ran=False, done={"passed": None}, raw=tail(raw),
                               skip_reason=f"`{cmd[0]}` couldn't start (exit {proc.returncode}): {external.first_line(raw)}")
         from ..tools import test_gate
-        test_gate.record(ctx.repo_path, passed)
+        test_gate.record(ctx.repo_path, adapter.name, passed)
         found = [] if passed else [new_finding(
             Category.TESTING, Severity.MEDIUM,
             f"`{' '.join(cmd)}` failed. Last output:\n{tail(raw, 15)}",

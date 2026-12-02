@@ -6,6 +6,7 @@ independent). Nothing really runs: every command is faked."""
 from __future__ import annotations
 
 import tempfile
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -85,7 +86,7 @@ def test_tests_that_already_failed_cannot_veto_an_edit(tmp_path, monkeypatch):
 def test_the_audits_own_test_run_is_the_first_baseline(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "FIXER_TEST_GATE", True)
     write(tmp_path, "handler.py", HANDLER)
-    test_gate.record(str(tmp_path), True)  # what the audit's test step does
+    test_gate.record(str(tmp_path), "python", True)  # what the audit's test step does
     calls = scripted_suite(monkeypatch, [0])  # only the run after the edit
     assert _fix(tmp_path, monkeypatch).patch_applied is True
     assert len(calls) == 1
@@ -93,7 +94,7 @@ def test_the_audits_own_test_run_is_the_first_baseline(tmp_path, monkeypatch):
 
 def test_a_changed_repo_needs_a_new_baseline(tmp_path, monkeypatch):
     write(tmp_path, "a.py", "x = 1\n")
-    test_gate.record(str(tmp_path), True)
+    test_gate.record(str(tmp_path), "python", True)
     write(tmp_path, "a.py", "x = 22\n")
     calls = scripted_suite(monkeypatch, [1])
     assert test_gate.passed_before(str(tmp_path), by_name("python")) is False
@@ -364,3 +365,108 @@ def test_cache_dirs_map_into_the_container(tmp_path, monkeypatch):
     cmd = sandbox._container_cmd(["cargo", "check"], str(tmp_path / "repo"), "rust",
                                  {"CARGO_TARGET_DIR": target}, str(tmp_path / "s"))
     assert any(a.startswith("CARGO_TARGET_DIR=/tmp/zg-") for a in cmd)
+
+
+# --- second code review: the nine fixes -------------------------------------------------------
+
+
+def test_the_test_gate_keeps_each_languages_result_apart(tmp_path, monkeypatch):
+    write(tmp_path, "a.py", "x = 1\n")
+    test_gate.record(str(tmp_path), "python", False)
+    test_gate.record(str(tmp_path), "node", True)  # the JS suite ran after pytest
+    calls = scripted_suite(monkeypatch, [])
+    assert test_gate.passed_before(str(tmp_path), by_name("python")) is False
+    assert test_gate.passed_before(str(tmp_path), by_name("node")) is True
+    assert calls == []
+
+
+def test_semgrep_counts_only_for_languages_its_rules_cover(git_repo, monkeypatch):
+    from conftest import git
+
+    from src.languages import AuditContext, universal
+
+    write(git_repo, "main.rs", "fn main() {}\n")
+    write(git_repo, "app.js", "x()\n")
+    git(git_repo, "add", "-A")
+    fake_tools(monkeypatch, {"semgrep": proc('{"results": [], "errors": [], "paths": {"scanned": ["main.rs", "app.js"]}}')})
+    ctx = AuditContext(str(git_repo))
+    universal.steps([by_name("rust"), by_name("node")])[0].run(ctx)
+    assert "rust" not in ctx.ran  # the local ruleset has no Rust rules
+    assert ctx.ran["node"]["static"] == ["semgrep"]
+
+
+def test_semgrep_auto_config_runs_with_metrics_on(git_repo, monkeypatch):
+    from conftest import git
+
+    from src.languages import AuditContext, universal
+
+    write(git_repo, "app.js", "x()\n")
+    git(git_repo, "add", "-A")
+    monkeypatch.setattr(config, "SEMGREP_CONFIG", "auto")
+    calls = fake_tools(monkeypatch, {"semgrep": proc('{"results": [], "errors": []}')})
+    universal.steps([by_name("node")])[0].run(AuditContext(str(git_repo)))
+    assert calls[0][calls[0].index("--metrics") + 1] == "on"
+
+
+def test_private_dir_creates_missing_parents(tmp_path, monkeypatch):
+    from src.tools import external
+
+    monkeypatch.delenv("ZWEIGEEKS_CACHE_DIR")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "no" / "such" / "cache"))
+    path = external.private_dir("cargo", str(tmp_path / "repo"))
+    assert path.startswith(str(tmp_path / "no" / "such" / "cache"))
+
+
+def test_a_fallback_build_dir_is_reused_within_a_run(tmp_path, monkeypatch):
+    import os
+
+    from src.tools import external
+
+    monkeypatch.setenv("ZWEIGEEKS_CACHE_DIR", str(tmp_path / "cache"))
+    planted = external.private_dir("cmake", str(tmp_path / "r2"))
+    os.chmod(planted, 0o777)
+    first = external.private_dir("cmake", str(tmp_path / "r2"))
+    assert external.private_dir("cmake", str(tmp_path / "r2")) == first != planted
+
+
+def test_sandboxed_fixers_write_their_files_back_and_paths_come_home(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "SANDBOX", True)
+    repo = tmp_path / "repo"
+    write(repo, "app.js", "x == 1\n")
+    write(repo, "other.js", "untouched\n")
+
+    def docker(cmd, cwd):
+        if cmd[1] == "info":
+            return proc()
+        scratch = cmd[cmd.index("-v", cmd.index("-v") + 1) + 1].split(":")[0]
+        # The fixer in the container edits its copy, and prints container paths.
+        Path(scratch, "app.js").write_text("x === 1\n")
+        Path(scratch, "other.js").write_text("changed by the container\n")
+        return proc('[{"filePath": "/work/app.js", "messages": []}]')
+
+    fake_tools(monkeypatch, {"docker": docker})
+    out = sandbox.run_repo_code(["eslint", "--fix", "./app.js"], str(repo), language="node", timeout=60,
+                                write_back=["app.js"])
+    assert (repo / "app.js").read_text() == "x === 1\n"
+    assert (repo / "other.js").read_text() == "untouched\n"  # only the files asked for
+    assert f"{repo.resolve()}/app.js" in out.stdout and "/work/" not in out.stdout
+
+
+def test_a_build_that_fails_early_still_counts_as_running_repo_code(git_repo, monkeypatch):
+    write(git_repo, "pom.xml", "<project/>")
+    write(git_repo, "A.java", "class A {}\n")
+    monkeypatch.setattr(auditor, "chat", mock.Mock(return_value=ollama_reply("[]")))
+    fake_tools(monkeypatch, {"mvn": proc("[ERROR] Could not resolve dependencies", returncode=1)})
+    report = auditor.run_audit(str(git_repo))
+    assert any("ran on the host" in w for w in report.warnings)
+
+
+def test_fix_runs_warn_about_the_host_only_when_repo_code_ran():
+    state = _state([_attempt()])  # an attempt with no build/test gate run
+    graph._add_fix_run_warnings(state)
+    assert not any("ran on the host" in w for w in state["report"].warnings)
+    ran = _attempt()
+    ran.ran_repo_code = True
+    state = _state([ran])
+    graph._add_fix_run_warnings(state)
+    assert any("ran on the host" in w for w in state["report"].warnings)

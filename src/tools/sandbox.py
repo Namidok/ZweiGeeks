@@ -133,16 +133,23 @@ def _container_cmd(
 
 def run_repo_code(
     cmd: list[str], repo_path: str, *, language: str, timeout: float, env: Optional[dict] = None,
+    write_back: Optional[list[str]] = None,
 ) -> subprocess.CompletedProcess:
     """Runs one of the repo's commands (tests, build, import check): in a
     container when the sandbox is active, else in the repo on the host.
-    Raises FileNotFoundError / subprocess.TimeoutExpired like subprocess.run."""
+    Raises FileNotFoundError / subprocess.TimeoutExpired like subprocess.run.
+
+    `write_back`: repo-relative files the command is meant to change (a
+    linter's own fixer). In the container they're edited in a throwaway copy,
+    so those - and only those - are copied back into the repo afterwards."""
     if not active():
         return external.run(cmd, cwd=repo_path, timeout=timeout, env=env)
     scratch = tempfile.mkdtemp(prefix="zweigeeks-sandbox-")
     name = f"zweigeeks-{uuid.uuid4().hex[:12]}"
     try:
-        return external.run(_container_cmd(cmd, repo_path, language, env, scratch, name), timeout=timeout)
+        proc = external.run(_container_cmd(cmd, repo_path, language, env, scratch, name), timeout=timeout)
+        _copy_back(scratch, repo_path, write_back or [])
+        return _host_paths(proc, repo_path)
     except subprocess.TimeoutExpired:
         # Killing `docker run` doesn't stop the container: remove it by name.
         try:
@@ -152,6 +159,29 @@ def run_repo_code(
         raise
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _copy_back(scratch: str, repo_path: str, files: list[str]) -> None:
+    """Copies the named files from the container's copy back into the repo:
+    regular files inside the scratch dir only, never a symlink."""
+    root, repo = Path(scratch).resolve(), Path(repo_path).resolve()
+    for rel in files:
+        src, dest = Path(scratch) / rel, repo / rel
+        if src.is_symlink() or not src.is_file() or root not in src.resolve().parents:
+            continue
+        if repo not in dest.resolve().parents:
+            continue
+        new = src.read_bytes()
+        if not dest.is_file() or dest.read_bytes() != new:
+            dest.write_bytes(new)
+
+
+def _host_paths(proc: subprocess.CompletedProcess, repo_path: str) -> subprocess.CompletedProcess:
+    """Tools in the container print /work/<file>: put the repo's path back."""
+    repo = str(Path(repo_path).resolve())
+    proc.stdout = (proc.stdout or "").replace("/work/", repo + "/")
+    proc.stderr = (proc.stderr or "").replace("/work/", repo + "/")
+    return proc
 
 
 def run_python_tests(repo_path: str, cmd: Optional[list[str]]) -> tuple[dict, str]:

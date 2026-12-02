@@ -461,10 +461,7 @@ _REPO_CODE_STEPS = {"javac", "dotnet build", "clippy", "eslint", "tsc", "rubocop
 
 
 def _ran_repo_code(ctx: AuditContext) -> bool:
-    return any(
-        caps.get("tests") or _REPO_CODE_STEPS & set(caps.get("static", []))
-        for caps in ctx.ran.values()
-    )
+    return ctx.executed_repo_code
 
 
 def _run_steps(steps: list[Step], language: Optional[str], ctx: AuditContext, collector: _FindingCollector) -> None:
@@ -478,6 +475,9 @@ def _run_steps(steps: list[Step], language: Optional[str], ctx: AuditContext, co
             ctx.skip(step.tool, why_not, language)
             continue
         ctx.emit("tool_start", {"tool": step.tool})
+        if step.capability == "tests" or step.tool in _REPO_CODE_STEPS:
+            # It runs the repo's code whether or not it gets far enough to count.
+            ctx.executed_repo_code = True
         result = step.run(ctx)
         if result.raw is not None:
             ctx.raw_outputs[step.tool] = result.raw

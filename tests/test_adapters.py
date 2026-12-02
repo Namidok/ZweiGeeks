@@ -318,15 +318,17 @@ def test_cppcheck_xml_becomes_findings():
 
 
 def test_cpp_build_gate_only_for_cmake_and_out_of_tree(tmp_path, monkeypatch):
-    calls = fake_tools(monkeypatch, {"cmake": proc()})
+    calls = fake_tools(monkeypatch, {"cmake": proc(), "sh": proc()})
     adapter = by_name("cpp")
     write(tmp_path, "Makefile", "all:\n\tcc main.c\n")
     assert adapter.check_build(str(tmp_path), "main.c") is None
     assert adapter.gate_support(str(tmp_path))["build"] is None
     write(tmp_path, "CMakeLists.txt", "project(x)\n")
     assert adapter.check_build(str(tmp_path), "main.c") == (True, "")
-    build_dir = calls[0][calls[0].index("-B") + 1]
-    assert not build_dir.startswith(str(tmp_path)) and calls[1][1:] == ["--build", build_dir]
+    # Configure and build in one command (one container in the sandbox), by tool name.
+    (cmd,) = calls
+    assert cmd[:2] == ["sh", "-c"] and 'cmake -S . -B "$1"' in cmd[2] and 'cmake --build "$1"' in cmd[2]
+    assert not cmd[-1].startswith(str(tmp_path))
 
 
 def test_ctest_runs_only_when_cmake_declares_tests(tmp_path, monkeypatch):
@@ -334,7 +336,9 @@ def test_ctest_runs_only_when_cmake_declares_tests(tmp_path, monkeypatch):
     write(tmp_path, "CMakeLists.txt", "project(x)\n")
     assert by_name("cpp").test_command(str(tmp_path)) is None
     write(tmp_path, "CMakeLists.txt", "project(x)\nenable_testing()\nadd_test(NAME t COMMAND t)\n")
-    assert "--test-dir" in by_name("cpp").test_command(str(tmp_path))[-1]
+    cmd = by_name("cpp").test_command(str(tmp_path))
+    assert "ctest --test-dir" in cmd[2] and "/opt/fake" not in cmd[2]  # tool names, not host paths
+    assert not cmd[-1].startswith(str(tmp_path))  # the build dir: outside the repo, passed as $1
 
 
 # --- C# ----------------------------------------------------------------------------------------

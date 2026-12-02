@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -28,6 +29,12 @@ from .base import DEPS, STATIC, AuditContext, LanguageAdapter, Step, StepResult,
 from .python import normalise_package
 
 RULES = Path(__file__).resolve().parents[1] / "rules" / "semgrep.yml"
+# Semgrep's language ids for each adapter.
+SEMGREP_LANGUAGES = {
+    "python": {"python"}, "php": {"php"}, "node": {"javascript", "typescript", "js", "ts"},
+    "go": {"go", "golang"}, "rust": {"rust"}, "java": {"java"}, "ruby": {"ruby"},
+    "cpp": {"c", "cpp", "c++"}, "csharp": {"csharp", "c#"},
+}
 _SEMGREP_BATCH = 200
 
 # Lockfiles osv-scanner reads, and the language each belongs to.
@@ -110,12 +117,37 @@ def semgrep_findings(data: dict, repo_path: str) -> list:
     return found
 
 
+def ruleset_languages(path: Path) -> Optional[set[str]]:
+    """The languages a local rules file has rules for (its `languages: [...]`
+    lines); None when it can't be read."""
+    try:
+        text = path.read_text()
+    except OSError:
+        return None
+    found: set[str] = set()
+    for match in re.finditer(r"^\s*languages:\s*\[([^\]]*)\]", text, re.MULTILINE):
+        found |= {lang.strip().strip("'\"").lower() for lang in match.group(1).split(",") if lang.strip()}
+    return found
+
+
+def _covered_by(adapter: LanguageAdapter, rules: str, scanned: set[str]) -> bool:
+    """Did semgrep check this language? With a local rules file: only if it
+    has rules for it. With a registry config: if it scanned the language's files."""
+    local = Path(rules)
+    if local.is_file():
+        langs = ruleset_languages(local)
+        return bool(langs is not None and langs & SEMGREP_LANGUAGES.get(adapter.name, set()))
+    return any(adapter.owns(path) for path in scanned)
+
+
 def _semgrep(ctx: AuditContext, detected: list[LanguageAdapter]) -> StepResult:
     files = _semgrep_files(ctx.repo_path)
     rules = config.SEMGREP_CONFIG or str(RULES)
-    results, errors, raws = [], [], []
+    # Semgrep refuses `--config auto` with metrics off: auto needs them on.
+    metrics = "on" if rules == "auto" else "off"
+    results, errors, raws, scanned = [], [], [], set()
     for start in range(0, len(files), _SEMGREP_BATCH):
-        cmd = [external.which("semgrep") or "semgrep", "scan", "--config", rules, "--json", "--metrics", "off",
+        cmd = [external.which("semgrep") or "semgrep", "scan", "--config", rules, "--json", "--metrics", metrics,
                "--disable-version-check", "--quiet", *external.as_paths(files[start:start + _SEMGREP_BATCH])]
         try:
             proc = external.run(cmd, cwd=ctx.repo_path, timeout=900)
@@ -128,6 +160,7 @@ def _semgrep(ctx: AuditContext, detected: list[LanguageAdapter]) -> StepResult:
                               skip_reason=f"semgrep failed: {external.first_line(proc.stderr or proc.stdout)}")
         results += data.get("results") or []
         errors += data.get("errors") or []
+        scanned |= {str(p) for p in (data.get("paths") or {}).get("scanned") or []}
         raws.append(proc.stdout)
     found = semgrep_findings({"results": results}, ctx.repo_path)
     if errors:
@@ -135,7 +168,8 @@ def _semgrep(ctx: AuditContext, detected: list[LanguageAdapter]) -> StepResult:
         paths = sorted({str(e.get("path") or "?") for e in errors})
         ctx.skip("semgrep", f"couldn't analyse {len(paths)} file(s): {', '.join(paths[:5])}")
     for adapter in detected:
-        ctx.mark_ran(adapter.name, STATIC, "semgrep")
+        if _covered_by(adapter, rules, scanned):
+            ctx.mark_ran(adapter.name, STATIC, "semgrep")
     return StepResult(found, done={"count": len(found), "errors": len(errors)}, raw="\n".join(raws))
 
 

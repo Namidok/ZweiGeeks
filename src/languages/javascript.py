@@ -93,12 +93,14 @@ def _lint_files(repo_path: str) -> list[str]:
 
 
 def _run_eslint(repo_path: str, files: list[str], fix: bool = False) -> tuple[Optional[list], str]:
+    # With --fix in the sandbox, the fixed files are copied back into the repo.
     cmd = [external.which("eslint", repo_path) or "eslint", "-f", "json", "--no-error-on-unmatched-pattern"]
     if fix:
         cmd.append("--fix")
     try:
         # ESLint executes the repo's eslint.config.js: that's the repo's code.
-        proc = sandbox.run_repo_code([*cmd, *external.as_paths(files)], repo_path, language="node", timeout=600)
+        proc = sandbox.run_repo_code([*cmd, *external.as_paths(files)], repo_path, language="node", timeout=600,
+                                     write_back=files if fix else None)
     except (OSError, subprocess.SubprocessError) as exc:
         return None, f"eslint didn't run: {exc}"
     if sandbox.could_not_start(proc):

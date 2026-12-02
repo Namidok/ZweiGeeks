@@ -175,6 +175,9 @@ class FixAttempt(BaseModel):
     )
     kind: str = Field(default="llm", description="'llm' or 'deterministic' (ruff --fix, pin bump).")
     duration_s: float = 0.0
+    ran_repo_code: bool = Field(
+        default=False, description="A build/import check or the test gate ran the repo's code for this attempt.",
+    )
     # The full fixer conversation (prompt, raw replies). Written to the run
     # log, kept out of API payloads.
     transcript: list[dict] = Field(default_factory=list, exclude=True)

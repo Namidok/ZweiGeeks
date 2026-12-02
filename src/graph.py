@@ -320,7 +320,8 @@ def _add_fix_run_warnings(state: dict) -> None:
     if not attempted:
         return
     found = [verifier_warning()]
-    if config.FIXER_IMPORT_CHECK or config.FIXER_TEST_GATE:
+    # Only when a build/import check or the test gate really ran the repo's code.
+    if any(a.ran_repo_code for a in attempted):
         found.append(sandbox.host_execution_warning())
     for warning in found:
         if warning and warning not in report.warnings:

@@ -737,29 +737,35 @@ def _apply_fix(
     # newline="" so write_text doesn't translate the line endings we just restored.
     target.write_text(new_content, newline="")
 
+    ran_code = before is not None or tests_before is not None
     if before and before[0]:
         after = adapter.check_build(repo_path, finding.file)
         if after and not after[0]:
             target.write_bytes(original_bytes)
-            return _reject(on_event, finding, adapter.build_reason, adapter.build_rejection(after[1]))
+            attempt = _reject(on_event, finding, adapter.build_reason, adapter.build_rejection(after[1]))
+            attempt.ran_repo_code = True
+            return attempt
 
     if tests_before:
         _emit(on_event, "fix_test_gate", {"finding_id": finding.id})
         tests_after = test_gate.run(repo_path, adapter)
         if tests_after and not tests_after[0]:
             target.write_bytes(original_bytes)
-            test_gate.record(repo_path, True)  # back to the content that passed
-            return _reject(
+            test_gate.record(repo_path, adapter.name, True)  # back to the content that passed
+            attempt = _reject(
                 on_event, finding, "breaks_tests",
                 f"Rejected and rolled back: the repo's tests passed before the edit and fail after it "
                 f"({tests_after[1]}).",
             )
+            attempt.ran_repo_code = True
+            return attempt
 
     _emit(on_event, "fix_applied", {"finding_id": finding.id, "file": finding.file})
     return FixAttempt(
         finding_id=finding.id,
         file=finding.file,
         patch_applied=True,
+        ran_repo_code=ran_code,
         notes=(
             f"Edited by fixer agent ({len(edits)} edit block(s))"
             + (f", added import {', '.join(added_imports)}" if added_imports else "")
