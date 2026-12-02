@@ -31,7 +31,8 @@ def _bug(**overrides) -> dict:
 
 def test_every_shipped_case_has_a_valid_truth_file():
     assert {c.id for c in CASES} == {
-        "a1_inventory_service", "a2_web_utils", "b1_pagination", "b2_cart", "c1_text_stats", "c2_config_loader",
+        "a1_inventory_service", "a2_web_utils", "a3_js_orders", "a4_go_inventory",
+        "b1_pagination", "b2_cart", "c1_text_stats", "c2_config_loader", "c3_js_ledger",
     }
     for case in CASES:
         assert core.validate_truth(json.loads((case.path / "truth.json").read_text())) == []
@@ -39,6 +40,32 @@ def test_every_shipped_case_has_a_valid_truth_file():
             assert len(case.bugs) >= 3, case.id
         else:
             assert case.bugs == [], case.id
+
+
+def test_cases_declare_the_programs_their_tests_need(monkeypatch):
+    by_id = {c.id: c for c in CASES}
+    assert by_id["a3_js_orders"].requires == ("node",) and by_id["a4_go_inventory"].requires == ("go",)
+    assert by_id["a1_inventory_service"].requires == ()
+    monkeypatch.setattr(core.shutil, "which", lambda name: None)
+    assert by_id["a4_go_inventory"].missing() == ["go"]
+    assert core.validate_truth({"tier": "C", "bugs": [], "requires": "go"}) == ["requires must be a list of program names"]
+
+
+def test_cases_whose_programs_are_missing_are_left_out_of_a_run(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(core.shutil, "which", lambda name: None)
+    started = []
+
+    class Stop(Exception):
+        pass
+
+    def runner(job):
+        started.append(job["case"].id)
+        raise Stop  # which cases start is all this test needs
+
+    with pytest.raises(Stop):
+        run.main(["--cases", "a4,c1", "--repeats", "1", "--out", str(tmp_path)], runner=runner)
+    assert started == ["c1_text_stats"]
+    assert "a4_go_inventory] skipped: needs go" in capsys.readouterr().err
 
 
 def test_a_valid_truth_file_passes():
@@ -398,6 +425,9 @@ def test_each_repeat_gets_its_own_seed_models_and_cache(tmp_path):
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
 def test_case_is_valid_on_the_unmodified_repo(case, tmp_path):
+    if case.missing():
+        # A JS/Go case's tests drive node/go; without it they'd all be skipped.
+        pytest.skip(f"{case.id} needs {', '.join(case.missing())}, which isn't installed")
     for bug in case.bugs:
         assert core.bug_line(case.repo, bug), f"{bug['id']}: line_text not found in {bug['file']}"
 

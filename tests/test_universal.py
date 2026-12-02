@@ -45,7 +45,7 @@ def fixable(findings):
 
 def test_missing_tools_are_skipped_with_a_reason_never_clean(git_repo):
     write(git_repo, "app.js", "x()\n")
-    write(git_repo, "package.json", "{}")
+    write(git_repo, "package.json", '{"dependencies": {"lodash": "^4.17.21"}}')
     ctx, out = run_steps(git_repo)
     assert {tool: state for tool, (state, _) in out.items()} == {
         "semgrep": "skipped", "osv-scanner": "skipped", "gitleaks": "skipped",
@@ -54,6 +54,12 @@ def test_missing_tools_are_skipped_with_a_reason_never_clean(git_repo):
     assert ctx.ran == {}
     # package.json has no lockfile: its dependencies are reported as unchecked.
     assert any(s["tool"] == "dependency audit" and "package.json" in s["reason"] for s in ctx.skips)
+
+
+def test_a_package_json_without_dependencies_has_nothing_unchecked(git_repo):
+    write(git_repo, "package.json", '{"name": "x", "scripts": {"test": "node --test"}}')
+    ctx, _ = run_steps(git_repo)
+    assert not [s for s in ctx.skips if s["tool"] == "dependency audit"]
 
 
 def test_audit_emits_tool_skip_events_for_missing_universal_tools(git_repo, monkeypatch):

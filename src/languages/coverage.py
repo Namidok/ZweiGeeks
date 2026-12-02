@@ -54,8 +54,12 @@ BUILD_HINTS = {
 
 
 def _has_manifest(repo_path: str, language: str) -> bool:
-    names = {Path(f).name for f in project_files(repo_path)}
-    return any(fnmatch.fnmatch(n, pattern) for pattern in MANIFESTS.get(language, ()) for n in names)
+    for f in project_files(repo_path):
+        name = Path(f).name
+        if any(fnmatch.fnmatch(name, p) for p in MANIFESTS.get(language, ())) \
+                and universal.declares_dependencies(Path(repo_path) / f):
+            return True
+    return False
 
 
 def _reasons(ctx: AuditContext, language: str, capability: str, step_capability: dict[str, str]) -> list[str]:

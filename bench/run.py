@@ -113,6 +113,11 @@ def main(argv=None, *, cases_root: Path = core.CASES_DIR, runner: Optional[Runne
 
     args = parse_args(argv)
     cases = core.list_cases(cases_root, args.cases.split(",") if args.cases else None)
+    # A case whose tests need a program that isn't installed (node, go) would
+    # score as "nothing fixed, nothing broken": leave it out, and say so.
+    for case in [c for c in cases if c.missing()]:
+        print(f"[{case.id}] skipped: needs {', '.join(case.missing())}, which isn't installed", file=sys.stderr)
+    cases = [c for c in cases if not c.missing()]
     if runner is None:
         if not ollama_reachable():
             print(f"Ollama isn't reachable at {config.OLLAMA_HOST}; start it with `ollama serve` and try again.",

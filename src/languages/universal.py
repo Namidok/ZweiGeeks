@@ -156,13 +156,25 @@ def _osv_unavailable(ctx: AuditContext) -> Optional[str]:
     return why
 
 
+def declares_dependencies(path: Path) -> bool:
+    """Whether a manifest lists any dependency (a package.json with none has nothing to audit)."""
+    if path.name != "package.json":
+        return True
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return True
+    keys = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+    return isinstance(data, dict) and any(data.get(k) for k in keys)
+
+
 def _note_unchecked_manifests(ctx: AuditContext, covered: set[str]) -> None:
     """Manifests whose dependencies nothing checked, recorded as skips."""
     files = project_files(ctx.repo_path)
     present = covered | ctx.manifests_checked
     for f in files:
         name = Path(f).name
-        if name in NEEDS_LOCKFILE:
+        if name in NEEDS_LOCKFILE and declares_dependencies(Path(ctx.repo_path) / f):
             language, locks = NEEDS_LOCKFILE[name]
             if not any(lock in present for lock in locks):
                 ctx.skip("dependency audit", f"{f}: dependencies not checked - needs {' or '.join(locks)}",

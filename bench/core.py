@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import uuid
@@ -69,6 +70,13 @@ class Case:
     path: Path
     tier: str
     bugs: list
+    # Programs the case's tests need besides Python ("node", "go"): a JS or
+    # Go case's behaviour and bug tests are pytest files that run them.
+    requires: tuple = ()
+
+    def missing(self) -> list[str]:
+        """The required programs that aren't installed here."""
+        return [name for name in self.requires if shutil.which(name) is None]
 
     @property
     def repo(self) -> Path:
@@ -83,6 +91,9 @@ def validate_truth(truth: object) -> list[str]:
     tier = truth.get("tier")
     if tier not in TIERS:
         errors.append(f"tier must be one of {', '.join(TIERS)}")
+    requires = truth.get("requires", [])
+    if not isinstance(requires, list) or not all(isinstance(r, str) and r for r in requires):
+        errors.append("requires must be a list of program names")
     bugs = truth.get("bugs")
     if not isinstance(bugs, list):
         return errors + ["bugs must be a list"]
@@ -141,7 +152,7 @@ def load_case(path: Path) -> Case:
     errors = validate_truth(truth)
     if errors:
         raise ValueError(f"{path.name}/truth.json: " + "; ".join(errors))
-    return Case(path.name, path, truth["tier"], truth["bugs"])
+    return Case(path.name, path, truth["tier"], truth["bugs"], tuple(truth.get("requires") or ()))
 
 
 def list_cases(root: Path = CASES_DIR, only: Optional[Iterable[str]] = None) -> list[Case]:

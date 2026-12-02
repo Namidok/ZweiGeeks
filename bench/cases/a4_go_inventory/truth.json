@@ -1,0 +1,17 @@
+{
+  "tier": "A",
+  "description": "Go: planted issues go vet and semgrep (ZweiGeeks' local ruleset) can see; standard library only, so it builds offline. The tests need go.",
+  "requires": ["go"],
+  "bugs": [
+    {"id": "a4-printf-verb", "file": "inventory.go", "line_text": "return fmt.Sprintf(\"%d: %d items\", name, count)", "category": "quality", "tier": "A",
+     "fix_check": {"type": "test_passes", "path": "bug_tests/test_describe.py::test_describe_formats_the_name"}},
+    {"id": "a4-sql-sprintf", "file": "inventory.go", "line_text": "return db.Query(fmt.Sprintf(\"SELECT name, quantity FROM items WHERE name = '%s'\", name))", "category": "security", "tier": "A",
+     "fix_check": {"type": "absent_regex", "file": "inventory.go", "pattern": "Query\\(fmt\\.Sprintf"}},
+    {"id": "a4-shell-command", "file": "inventory.go", "line_text": "return exec.Command(\"sh\", \"-c\", \"tar czf backup.tgz \"+dir)", "category": "security", "tier": "A",
+     "fix_check": {"type": "absent_regex", "file": "inventory.go", "pattern": "\"sh\", \"-c\""}},
+    {"id": "a4-tls-skip-verify", "file": "inventory.go", "line_text": "return &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}", "category": "security", "tier": "A",
+     "fix_check": {"type": "absent_regex", "file": "inventory.go", "pattern": "InsecureSkipVerify: true"}},
+    {"id": "a4-unreachable", "file": "inventory.go", "line_text": "it.Quantity = 0", "category": "quality", "tier": "A",
+     "fix_check": {"type": "absent_regex", "file": "inventory.go", "pattern": "return it\\n\\s*it\\.Quantity = 0"}}
+  ]
+}

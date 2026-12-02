@@ -1,0 +1,21 @@
+{
+  "tier": "A",
+  "description": "JavaScript: planted issues semgrep (ZweiGeeks' local ruleset), ESLint (the repo's config) and osv-scanner can see. The tests need node.",
+  "requires": ["node"],
+  "bugs": [
+    {"id": "a3-eval", "file": "src/orders.js", "line_text": "const percent = eval(percentText);", "category": "security", "tier": "A",
+     "fix_check": {"type": "absent_regex", "file": "src/orders.js", "pattern": "\\beval\\("}},
+    {"id": "a3-sql-concat", "file": "src/orders.js", "line_text": "return db.query(\"SELECT id, status, total FROM orders WHERE id = \" + id);", "category": "security", "tier": "A",
+     "fix_check": {"type": "test_passes", "path": "bug_tests/test_find_order.py::test_find_order_passes_the_id_as_a_parameter"}},
+    {"id": "a3-shell-concat", "file": "src/orders.js", "line_text": "return cp.exec(\"tar czf \" + dir + \".tgz \" + dir);", "category": "security", "tier": "A",
+     "fix_check": {"type": "absent_regex", "file": "src/orders.js", "pattern": "exec\\(\"tar czf \" \\+"}},
+    {"id": "a3-tls-off", "file": "src/orders.js", "line_text": "const httpsAgentOptions = { keepAlive: true, rejectUnauthorized: false };", "category": "security", "tier": "A",
+     "fix_check": {"type": "absent_regex", "file": "src/orders.js", "pattern": "rejectUnauthorized: false"}},
+    {"id": "a3-loose-equality", "file": "src/orders.js", "line_text": "return order.status == \"paid\";", "category": "quality", "tier": "A",
+     "fix_check": {"type": "absent_regex", "file": "src/orders.js", "pattern": "status == \""}},
+    {"id": "a3-unused-variable", "file": "src/orders.js", "line_text": "const debugMode = true;", "category": "quality", "tier": "A",
+     "fix_check": {"type": "absent_regex", "file": "src/orders.js", "pattern": "debugMode"}},
+    {"id": "a3-vulnerable-lodash", "file": "package-lock.json", "line_text": "\"version\": \"4.17.15\",", "category": "dependency", "tier": "A",
+     "fix_check": {"type": "absent_regex", "file": "package-lock.json", "pattern": "\"version\": \"4\\.17\\.15\""}}
+  ]
+}

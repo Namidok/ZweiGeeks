@@ -1,0 +1,6 @@
+{
+  "tier": "C",
+  "description": "Clean control, JavaScript: idiomatic, tested, no dependencies, no planted bugs. Every finding counts as a false alarm. The tests need node.",
+  "requires": ["node"],
+  "bugs": []
+}

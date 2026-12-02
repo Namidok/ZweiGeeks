@@ -1,0 +1,12 @@
+{
+  "name": "orders",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Order helpers for a small shop.",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "lodash": "4.17.15"
+  }
+}
