@@ -4,6 +4,7 @@ skipped check, in the report, the PDF, the run summary and the job API."""
 
 from __future__ import annotations
 
+import shutil
 import time
 from unittest import mock
 
@@ -52,6 +53,9 @@ def test_python_without_requirements_or_tests_is_partial_and_says_why(git_repo, 
 
 
 def test_a_language_only_the_model_reviewed_is_llm_only(git_repo, monkeypatch):
+    # Same answer whether or not this machine has `php` (CI's runner does).
+    real_which = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name == "php" else real_which(name, *a, **k))
     write(git_repo, "composer.json", "{}")
     write(git_repo, "index.php", "<?php echo 1;\n")
     git(git_repo, "add", "-A")
