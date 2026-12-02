@@ -263,8 +263,9 @@
       run.toolRows.delete(payload.tool);
     },
 
-    tool_skip({ tools, reason }) {
-      logRow("auditor", "neutral", `Skipped ${tools.join(", ")}`, [{ prose: reason }]);
+    tool_skip({ tools, reason, language }) {
+      const where = language ? ` (${language})` : "";
+      logRow("auditor", "neutral", `Skipped ${tools.join(", ")}${where}`, [{ prose: reason }]);
     },
 
     file_review_skip({ files, reason }) {
@@ -1197,11 +1198,73 @@
     return card;
   }
 
+  // ---------- coverage: what the audit could check, per language ----------
+
+  const COVERAGE_COLUMNS = [
+    ["static", "Static"], ["deps", "Dependencies"], ["tests", "Tests"],
+    ["syntax", "Syntax gate"], ["symbols", "Symbols gate"], ["build", "Build gate"],
+  ];
+
+  function runWarnings(warnings) {
+    const box = el("div", "run-warnings");
+    for (const text of warnings) box.append(el("p", "run-warning", `⚠ ${text}`));
+    return box;
+  }
+
+  function detailsList(title, items) {
+    const box = el("details", "cov-details");
+    box.append(el("summary", null, `${title} (${items.length})`));
+    const list = el("ul", "cov-list");
+    for (const item of items) list.append(el("li", null, item));
+    box.append(list);
+    return box;
+  }
+
+  function coverageCard(coverage, skips) {
+    const card = el("section", "dash-card dash-coverage");
+    const head = el("div", "dash-head");
+    head.append(el("h3", null, "What the audit could check"));
+    card.append(head);
+    const block = el("div", "dash-block");
+    if (!coverage.length) {
+      block.append(el("p", "empty", "No language detected: only the model's review ran."));
+    } else {
+      const wrap = el("div", "cov-wrap");
+      const table = el("table", "cov-table");
+      const headRow = el("tr");
+      for (const label of ["Language", "Level", ...COVERAGE_COLUMNS.map(([, l]) => l)]) headRow.append(el("th", null, label));
+      table.append(headRow);
+      for (const c of coverage) {
+        const row = el("tr");
+        row.append(el("td", "cov-lang", c.name));
+        const level = el("td");
+        level.append(el("span", `cov-level is-${c.level.toLowerCase()}`, c.level));
+        row.append(level);
+        for (const [key] of COVERAGE_COLUMNS) {
+          const value = c.checks[key];
+          row.append(el("td", value ? "cov-yes" : "cov-no", value || "none"));
+        }
+        table.append(row);
+      }
+      wrap.append(table);
+      block.append(wrap);
+    }
+    const gaps = coverage.flatMap((c) => c.missing.map((m) => `${c.name}: ${m}`));
+    if (gaps.length) block.append(detailsList("Not covered", gaps));
+    if (skips.length) {
+      block.append(detailsList("Checks that didn't run",
+        skips.map((s) => `${s.tool}${s.language ? ` (${s.language})` : ""}: ${s.reason}`)));
+    }
+    card.append(block);
+    return card;
+  }
+
   function renderOverview(result) {
     const box = $("overview");
     box.replaceChildren();
     const top = el("div", "dash-top");
     if (result.review) top.append(jaxBanner(result.review));
+    if ((result.warnings || []).length) top.append(runWarnings(result.warnings));
     const facts = runFacts(result);
     if (facts) top.append(facts);
     box.append(top);
@@ -1209,6 +1272,7 @@
     const grid = el("div", "dash-grid");
     grid.append(kaiCard(result.findings || []), jaxCard(result));
     box.append(grid);
+    if (result.coverage) box.append(coverageCard(result.coverage, result.tool_skips || []));
   }
 
   // ---------- JAX's review ----------

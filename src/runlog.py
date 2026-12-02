@@ -60,6 +60,7 @@ class RunLog:
         self.write(
             "audit", pass_no=pass_no, findings=len(report.findings), by_source=dict(by_source),
             incomplete=report.audit_incomplete, review_cache_hits=report.review_cache_hits,
+            coverage=[c.model_dump() for c in report.coverage], tool_skips=report.tool_skips,
         )
 
     def fix_attempt(self, pass_no: int, finding: Finding, attempt: FixAttempt, **extra) -> None:
@@ -125,6 +126,8 @@ class RunLog:
                 "seconds": round(sum(v["seconds"] for v in llm.values()), 1),
             },
             "warnings": list(report.warnings) if report else [],
+            "coverage": [c.model_dump() for c in report.coverage] if report else [],
+            "tool_skips": list(report.tool_skips) if report else [],
             "log_path": str(self.path),
             **self._extra,
         }
@@ -164,6 +167,19 @@ def format_summary(s: dict) -> str:
             out.append(f"  SKIPPED {f['file']}: {f['reason']}")
         if s.get("skipped_patch"):
             out.append(f"  skipped patch: {s['skipped_patch']}")
+        out.append("")
+    if s.get("coverage"):
+        out.append(f"{'Coverage':<26}level")
+        for c in s["coverage"]:
+            out.append(f"  {c['name']:<24}{c['level']}")
+            for item in c.get("missing") or []:
+                out.append(f"      missing {item}")
+        out.append("")
+    if s.get("tool_skips"):
+        out.append("Skipped")
+        for skip in s["tool_skips"]:
+            where = f" ({skip['language']})" if skip.get("language") else ""
+            out.append(f"  {skip['tool']}{where}: {skip['reason']}")
         out.append("")
     for warning in s.get("warnings") or []:
         out.append(f"WARNING: {warning}")

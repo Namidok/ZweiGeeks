@@ -34,7 +34,7 @@ from typing import Callable, Optional
 
 from .. import config, languages
 from ..fingerprint import assign_fingerprints
-from ..languages import AuditContext, Step, universal
+from ..languages import AuditContext, Step, coverage, universal
 from ..ollama_client import OllamaTimeout, chat, extract_content, llm_role
 from ..schemas import AuditReport, Category, Finding, Severity
 from ..tools import project, repo_hygiene, sandbox, ui_checks
@@ -440,6 +440,8 @@ def run_audit(repo_path: str, on_event: EventCallback = None, improvements: bool
         if warning:
             warnings.append(warning)
     return AuditReport(
+        coverage=coverage.compute(detected, ctx),
+        tool_skips=ctx.skips,
         warnings=warnings,
         findings=collector.findings,
         raw_tool_output=ctx.raw_outputs,

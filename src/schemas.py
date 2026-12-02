@@ -72,6 +72,19 @@ class Finding(BaseModel):
         return "low"
 
 
+class LanguageCoverage(BaseModel):
+    """What an audit could check for one detected language (src/languages/coverage.py)."""
+
+    language: str = Field(description="Stack id: python, node, go, ...")
+    name: str = Field(description="For people: Python, JavaScript/TypeScript, Go, ...")
+    level: str = Field(description="FULL, PARTIAL or LLM-ONLY")
+    checks: dict[str, Optional[str]] = Field(
+        default_factory=dict,
+        description="static/deps/tests/syntax/symbols/build -> the tools that covered it, or None",
+    )
+    missing: list[str] = Field(default_factory=list, description="What wasn't covered, and why")
+
+
 class AuditReport(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     raw_tool_output: dict[str, str] = Field(default_factory=dict)
@@ -91,6 +104,12 @@ class AuditReport(BaseModel):
         "wedged) before all candidate files were reviewed. A 'clean' result alongside "
         "this flag means 'nothing reviewed', not 'nothing found' - never treat it as a "
         "pass.",
+    )
+    coverage: list[LanguageCoverage] = Field(
+        default_factory=list, description="Per detected language: FULL, PARTIAL or LLM-ONLY, and what's missing.",
+    )
+    tool_skips: list[dict] = Field(
+        default_factory=list, description="Every check that didn't run: {tool, language, reason}.",
     )
     warnings: list[str] = Field(
         default_factory=list,

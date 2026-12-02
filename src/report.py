@@ -26,7 +26,7 @@ from reportlab.platypus import (
 )
 
 from . import config
-from .schemas import AuditReport, Finding, Review, ReviewItem
+from .schemas import AuditReport, Finding, LanguageCoverage, Review, ReviewItem
 
 BUCKET_COLOR = {
     "high": colors.HexColor("#dc2626"),
@@ -175,6 +175,53 @@ def _review_section(review: Review) -> list:
     return story
 
 
+_LEVEL_COLOR = {"FULL": "#16a34a", "PARTIAL": "#d97706", "LLM-ONLY": "#dc2626"}
+_COVERAGE_CELL = ParagraphStyle("ZGCoverageCell", parent=_styles["Normal"], fontSize=8.5, leading=10.5)
+_COVERAGE_HEAD = ParagraphStyle("ZGCoverageHead", parent=_COVERAGE_CELL, fontName="Helvetica-Bold")
+_COVERAGE_COLUMNS = (("static", "Static"), ("deps", "Dependencies"), ("tests", "Tests"),
+                     ("syntax", "Syntax gate"), ("symbols", "Symbols gate"), ("build", "Build gate"))
+
+
+def _coverage_section(coverage: list[LanguageCoverage], skips: list[dict]) -> list:
+    """Per language: FULL / PARTIAL / LLM-ONLY, which tool covered what,
+    what's missing and why; then every check that didn't run."""
+    story: list = [Paragraph("What this audit could check", _SECTION_HEADER)]
+    head = [Paragraph(t, _COVERAGE_HEAD) for t in ("Language", "Level", *(label for _, label in _COVERAGE_COLUMNS))]
+    rows = [head]
+    for c in coverage:
+        color = _LEVEL_COLOR.get(c.level, "#6b7280")
+        cells = [Paragraph(escape(c.name), _COVERAGE_CELL),
+                 Paragraph(f'<font color="{color}"><b>{escape(c.level)}</b></font>', _COVERAGE_CELL)]
+        for key, _ in _COVERAGE_COLUMNS:
+            value = c.checks.get(key)
+            cells.append(Paragraph(escape(value) if value else '<font color="#dc2626">none</font>', _COVERAGE_CELL))
+        rows.append(cells)
+    table = Table(rows, colWidths=[0.95 * inch, 0.7 * inch] + [0.825 * inch] * 6, repeatRows=1)
+    table.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#d1d5db")),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f3f4f6")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]))
+    story.append(table)
+    gaps = [(c.name, item) for c in coverage for item in c.missing]
+    if gaps:
+        story.append(Paragraph("Not covered", _REVIEW_SUB))
+        story.append(ListFlowable(
+            [ListItem(Paragraph(f"<b>{escape(name)}</b>: {escape(item)}", _IMPROVEMENT_ITEM)) for name, item in gaps],
+            bulletType="bullet", leftIndent=14,
+        ))
+    if skips:
+        story.append(Paragraph(f"Checks that didn't run ({len(skips)})", _REVIEW_SUB))
+        items = []
+        for skip in skips:
+            where = f" ({skip['language']})" if skip.get("language") else ""
+            text = f"<b>{escape(skip['tool'])}</b>{escape(where)}: {escape(skip['reason'])}"
+            items.append(ListItem(Paragraph(text, _IMPROVEMENT_ITEM)))
+        story.append(ListFlowable(items, bulletType="bullet", leftIndent=14))
+    story.append(Spacer(1, 10))
+    return story
+
+
 def generate_pdf_report(
     report: AuditReport, repo_path: str, output_path: str | None = None, review: Review | None = None,
 ) -> str:
@@ -231,6 +278,9 @@ def generate_pdf_report(
 
     for warning in report.warnings:
         story.append(Paragraph(f"&#9888; {escape(warning)}", _WARNING))
+
+    if report.coverage or report.tool_skips:
+        story.extend(_coverage_section(report.coverage, report.tool_skips))
 
     if review is not None:
         story.extend(_review_section(review))

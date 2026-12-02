@@ -513,6 +513,28 @@ button.btn-secondary { background: none; font: inherit; font-weight: 600; cursor
   .dash-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* what the audit could check, per language */
+.run-warnings { display: grid; gap: 0.4rem; }
+.run-warning {
+  margin: 0; padding: 0.55rem 0.85rem; font-size: var(--t-sm); line-height: 1.45; max-width: 100ch;
+  border: 1px solid var(--rule); border-left: 4px solid var(--medium); border-radius: 0 10px 10px 0;
+  background: var(--medium-tint);
+}
+.dash-coverage { margin-top: 0.9rem; border-top-color: var(--ink-2); }
+.cov-wrap { overflow-x: auto; }
+.cov-table { width: 100%; border-collapse: collapse; font-size: var(--t-sm); }
+.cov-table th { text-align: left; font-size: var(--t-xs); font-weight: 700; color: var(--ink-2); padding: 0.3rem 0.6rem 0.4rem 0; white-space: nowrap; }
+.cov-table td { padding: 0.35rem 0.6rem 0.35rem 0; border-top: 1px solid var(--rule); vertical-align: top; overflow-wrap: anywhere; }
+.cov-lang { font-weight: 600; white-space: nowrap; }
+.cov-no { color: var(--high); }
+.cov-level { display: inline-block; font-size: var(--t-xs); font-weight: 700; padding: 0.1rem 0.5rem; border-radius: 999px; white-space: nowrap; }
+.cov-level.is-full { background: var(--fixer); color: #0d1f1a; }
+.cov-level.is-partial { background: var(--medium); color: #2a1f05; }
+.cov-level.is-llm-only { background: var(--high); color: #2a0d0a; }
+.cov-details { margin-top: 0.7rem; font-size: var(--t-sm); }
+.cov-details summary { cursor: pointer; color: var(--ink-2); font-weight: 600; }
+.cov-list { margin: 0.4rem 0 0; padding-left: 1.1rem; display: grid; gap: 0.25rem; color: var(--ink-2); }
+
 /* ---------- JAX's review ---------- */
 
 .rv-section { margin-bottom: 1.3rem; }
